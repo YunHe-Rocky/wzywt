@@ -48,11 +48,6 @@ export function runtimeEnvironment(environment) {
     // always use their explicit MYSQL_* settings and the Compose network.
     delete source.DATABASE_URL;
     const selected = resolveServices(source);
-    if (selected.mysql === "container"
-      && ((source.MYSQL_HOST?.trim() && source.MYSQL_HOST.trim() !== "mysql")
-        || (source.MYSQL_PORT?.trim() && source.MYSQL_PORT.trim() !== "3306"))) {
-      throw new Error("MYSQL_MODE=container requires MYSQL_HOST=mysql and MYSQL_PORT=3306; select external for an existing database");
-    }
     Object.assign(source, selected.environment);
   }
   const effective = { ...source, ...applicationEnvironment(source) };

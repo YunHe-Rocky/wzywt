@@ -9,8 +9,8 @@ import {
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { verifyPublicEntry } from "./deployment/public-entry-smoke.mjs";
-import { assertProxyConfiguration } from "../src/lib/request-ip.ts";
-import { resolveDeploymentEntry, resolveOcrEndpoint } from "../src/lib/public-origin.ts";
+import { validateContainerIngress } from "../docker/validate-runtime.mjs";
+import { resolveOcrEndpoint } from "../src/lib/public-origin.ts";
 import { assertRcloneMount, prepareStorage, resolveStorage, validateStorageModel } from "./compose/compose-storage.mjs";
 import { resolveServices } from "./compose/compose-services.mjs";
 import { databaseUrl } from "../docker/runtime-env.mjs";
@@ -109,7 +109,7 @@ function requireSecret(value, name, minLength) {
 export function validateModel(model, ocr, mysqlMode = "container") {
   const web = model.services?.web?.environment || {};
   readResourceSettings(web);
-  assertProxyConfiguration(web);
+  validateContainerIngress(web);
   const mysql = mysqlMode === "container" ? model.services?.mysql?.environment || {} : web;
   if (mysqlMode === "container") {
     requireSecret(mysql.MYSQL_PASSWORD, "MYSQL_PASSWORD", 16);
@@ -119,7 +119,6 @@ export function validateModel(model, ocr, mysqlMode = "container") {
   requireSecret(web.SESSION_SECRET, "SESSION_SECRET", 32);
   if (mysqlMode === "container" && !/^[a-zA-Z0-9_]+$/.test(mysql.MYSQL_DATABASE || "")) throw new Error("MYSQL_DATABASE must contain only letters, digits and underscores.");
   if (!mysql.MYSQL_USER || mysql.MYSQL_USER === "root") throw new Error("MYSQL_USER must be a dedicated non-root application account.");
-  resolveDeploymentEntry(web.PUBLIC_ORIGIN || "", web.DEPLOY_ENVIRONMENT, web.SESSION_COOKIE_SECURE);
   if (web.MATCH_OCR_ENDPOINT) {
     resolveOcrEndpoint(web.MATCH_OCR_ENDPOINT, web.DEPLOY_ENVIRONMENT, true, web.MATCH_OCR_INTERNAL_HOST);
     if (web.MATCH_OCR_TOKEN && !/^[\x21-\x7e]+$/.test(web.MATCH_OCR_TOKEN)) {

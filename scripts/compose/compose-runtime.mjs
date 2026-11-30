@@ -25,7 +25,9 @@ export function composeRuntime(config = {}, { selected, storage } = {}) {
   services.web.environment = app;
   services.cron.environment = { ...app };
   const database = Object.fromEntries(["MYSQL_HOST", "MYSQL_PORT", "MYSQL_DATABASE", "MYSQL_USER", "MYSQL_PASSWORD"].map(key => [key, app[key] || ""]));
-  services.migrate.environment = { ...database, APP_RUNTIME: "docker", MYSQL_MODE: selected.mysql, APP_RELEASE_ID: app.APP_RELEASE_ID, TZ: app.TZ };
+  services.migrate.environment = { ...database, APP_RUNTIME: "docker", MYSQL_MODE: selected.mysql, APP_RELEASE_ID: app.APP_RELEASE_ID, TZ: app.TZ,
+    DEPLOY_ENVIRONMENT: app.DEPLOY_ENVIRONMENT, PUBLIC_ORIGIN: app.PUBLIC_ORIGIN,
+    SESSION_COOKIE_SECURE: app.SESSION_COOKIE_SECURE, TRUSTED_PROXY_CIDRS: app.TRUSTED_PROXY_CIDRS || "" };
   services["mysql-client"].environment = { ...database, MYSQL_PWD: database.MYSQL_PASSWORD };
   delete services["mysql-client"].environment.MYSQL_PASSWORD;
   services.mysql.environment = { TZ: app.TZ, MYSQL_DATABASE: app.MYSQL_DATABASE, MYSQL_USER: app.MYSQL_USER,

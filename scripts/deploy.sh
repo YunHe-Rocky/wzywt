@@ -488,6 +488,7 @@ PM2_WEB_NAME="${DEPLOY_PM2_WEB_NAME:-$PROJECT_NAME-web}"
 PM2_CRON_NAME="${DEPLOY_PM2_CRON_NAME:-$PROJECT_NAME-cron}"
 for app_name in "$PM2_WEB_NAME" "$PM2_CRON_NAME"; do
   [[ "$app_name" =~ ^[A-Za-z0-9._-]+$ ]] || fail "PM2 app name contains unsupported characters: $app_name"
+  [[ "$app_name" != all && "$app_name" != -* ]] || fail "PM2 app name is a reserved command selector: $app_name"
 done
 [[ "$PM2_WEB_NAME" != "$PM2_CRON_NAME" ]] || fail "web and cron PM2 names must differ"
 
@@ -737,21 +738,31 @@ atomic_switch() {
 }
 
 reload_release() {
-  local target_link="$1" resolved_target release_id
+  local target_link="$1" old_target="$2" resolved_target release_id stale_apps
   resolved_target="$(readlink -f -- "$target_link" 2>/dev/null || true)"
   [[ -n "$resolved_target" && -d "$resolved_target" ]] || return 1
   path_within "$resolved_target" "$RELEASES_DIR" || return 1
   release_id="$(basename -- "$resolved_target")"
 
-  APP_DIR="$target_link" \
-  APP_RELEASE_ID="$release_id" \
-  DEPLOY_PROJECT_NAME="$PROJECT_NAME" \
-  DEPLOY_PM2_WEB_NAME="$PM2_WEB_NAME" \
-  DEPLOY_PM2_CRON_NAME="$PM2_CRON_NAME" \
-  DEPLOY_WEB_HOST="$WEB_HOST" \
-  DEPLOY_WEB_PORT="$WEB_PORT" \
-    "$PM2_BIN" startOrReload "$target_link/$PM2_CONFIG" \
-      --only "$PM2_WEB_NAME,$PM2_CRON_NAME" --update-env || return 1
+  local -x APP_DIR="$target_link" APP_RELEASE_ID="$release_id" DEPLOY_PROJECT_NAME="$PROJECT_NAME"
+  local -x DEPLOY_PM2_WEB_NAME="$PM2_WEB_NAME" DEPLOY_PM2_CRON_NAME="$PM2_CRON_NAME"
+  local -x DEPLOY_WEB_HOST="$WEB_HOST" DEPLOY_WEB_PORT="$WEB_PORT"
+  local -x WZYWT_ACTIVATION_PM2_CONFIG=""
+  # The bundled ecosystem declares release-relative scripts. Custom configurations
+  # may use other PM2 formats and executables resolved through PATH.
+  if [[ "${PM2_CONFIG#./}" == "ecosystem.config.js" ]]; then
+    WZYWT_ACTIVATION_PM2_CONFIG="$resolved_target/$PM2_CONFIG"
+    "$PM2_BIN" jlist >"$PM2_STATE_FILE" || return 1
+    stale_apps="$("$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" pm2-replace \
+      "$resolved_target" "$old_target" "$PM2_WEB_NAME" "$PM2_CRON_NAME" <"$PM2_STATE_FILE")" || return 1
+    if [[ -n "$stale_apps" ]]; then
+      local -a stale_names=()
+      mapfile -t stale_names <<<"$stale_apps"
+      log "re-register PM2 apps with a changed entry: ${stale_names[*]}"
+      "$PM2_BIN" delete "${stale_names[@]}" || return 1
+    fi
+  fi
+  "$PM2_BIN" startOrReload "$target_link/$PM2_CONFIG" --only "$PM2_WEB_NAME,$PM2_CRON_NAME" --update-env || return 1
 
   "$PM2_BIN" jlist >"$PM2_STATE_FILE" || return 1
   "$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" pm2-after \
@@ -837,7 +848,7 @@ rollback_release() {
   if [[ "$PREVIOUS_TARGET" != "-" && -d "$PREVIOUS_TARGET" ]]; then
     log "roll back current link and PM2 to $PREVIOUS_TARGET"
     if atomic_switch "$PREVIOUS_TARGET" \
-      && reload_release "$CURRENT_LINK" \
+      && reload_release "$CURRENT_LINK" "$RELEASE_DIR" \
       && wait_for_health "$(basename -- "$PREVIOUS_TARGET")"; then
       rollback_ok=1
       "$PM2_BIN" save >/dev/null || rollback_ok=0
@@ -904,7 +915,7 @@ PRESERVE_FAILED_RELEASE=1
 log "atomically switch current link to $RELEASE_ID"
 atomic_switch "$RELEASE_DIR" || rollback_release "could not switch the current release link"
 log "activate the project through PM2"
-reload_release "$CURRENT_LINK" || rollback_release "PM2 start/reload or release ownership verification failed"
+reload_release "$CURRENT_LINK" "$PREVIOUS_TARGET" || rollback_release "PM2 start/reload or release ownership verification failed"
 wait_for_health "$RELEASE_ID" || rollback_release "release-aware health check did not pass"
 "$NODE_BIN" "$SCRIPT_DIR/deployment/public-entry-smoke.mjs" "$PUBLIC_ORIGIN" "$RELEASE_ID" \
   || rollback_release "public release and redirect smoke did not pass"

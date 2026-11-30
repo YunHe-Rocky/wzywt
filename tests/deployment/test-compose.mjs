@@ -274,6 +274,15 @@ test("build failure leaves running applications untouched", async () => {
   assert.ok(!commands(f.calls).some((command) => /^(up|stop|run) /.test(command)));
 });
 
+test("managed check rejects conflicting container MySQL settings even before starting a service", async () => {
+  for (const setting of [{ MYSQL_HOST: "host-machine" }, { MYSQL_PORT: "3308" }]) {
+    const f = fixture();
+    writeConfig(join(f.root, ".env"), { MYSQL_MODE: "container", ...setting });
+    await assert.rejects(f.manage("check"), /MYSQL_MODE=container requires MYSQL_HOST=mysql and MYSQL_PORT=3306/);
+    assert.ok(!commands(f.calls).some(command => /^(build|up|stop|run) /.test(command)));
+  }
+});
+
 test("SQL backup failure blocks migration and resumes only previously running writers", async () => {
   const f = fixture({ running: "mysql\nredis\nweb\n", failure: (command) => command.some(value => value.includes("mysqldump")) });
   await assert.rejects(f.manage("update"), /simulated/);

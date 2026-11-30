@@ -11,8 +11,11 @@ export function resolveServices(config = {}, { ocr = false } = {}) {
   if (ocr && mode !== "container") throw new Error("--ocr conflicts with OCR_MODE; use OCR_MODE=container or remove --ocr.");
   if (mode === "external" && !endpoint) throw new Error("OCR_MODE=external requires MATCH_OCR_ENDPOINT.");
   if (mode === "off" && endpoint) throw new Error("OCR_MODE=off requires an empty MATCH_OCR_ENDPOINT.");
-  const mysqlHost = mysql === "container" ? "mysql" : get("MYSQL_HOST") || "host-machine";
-  const mysqlPort = mysql === "container" ? "3306" : get("MYSQL_PORT") || "3306";
+  const mysqlHost = get("MYSQL_HOST") || (mysql === "container" ? "mysql" : "host-machine");
+  const mysqlPort = get("MYSQL_PORT") || "3306";
+  if (mysql === "container" && (mysqlHost !== "mysql" || mysqlPort !== "3306")) {
+    throw new Error("MYSQL_MODE=container requires MYSQL_HOST=mysql and MYSQL_PORT=3306; select external for an existing database");
+  }
   if (mysql === "external" && /^(localhost|127(?:\.\d+){3}|mysql)$/i.test(mysqlHost)) {
     throw new Error("External MYSQL_HOST must be reachable from containers; use host-machine for the Docker host, not localhost/mysql.");
   }

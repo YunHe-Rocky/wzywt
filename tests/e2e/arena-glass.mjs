@@ -69,6 +69,7 @@ try {
   await page.keyboard.press("Enter");
   await page.waitForURL(url => url.pathname === "/equipment");
   await palette.waitFor({ state: "hidden" });
+  await desktop.close();
 
   const mobile = await browser.newContext({
     viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
@@ -76,7 +77,9 @@ try {
   });
   const phone = await mobile.newPage();
   phone.on("pageerror", e => errors.push(e.message));
-  await phone.goto(base);
+  const landing = await phone.goto(base);
+  assert.equal(landing?.status(), 200, `Mobile landing at ${phone.url()} must load before probing navigation`);
+  assert.equal(phone.url(), new URL("/m", base).href, "Mobile home must stay on the configured origin");
   const dock = phone.getByRole("navigation", { name: "底部导航" });
   const catalog = dock.getByRole("button", { name: "打开图鉴菜单" });
   await catalog.tap();

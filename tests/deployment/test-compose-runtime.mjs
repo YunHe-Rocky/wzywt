@@ -12,6 +12,8 @@ import { readResourceSettings } from "../../src/core/resource-settings.ts";
 import { capacityPlan } from "../../scripts/compose/compose-capacity.mjs";
 import { runtimeCommand } from "../../scripts/runtime/runtime-command.mjs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { validateContainerIngress } from "../../docker/validate-runtime.mjs";
 
 const content = { MYSQL_USER: "site", MYSQL_DATABASE: "site", MYSQL_PASSWORD: "fixture-password-long-enough",
   MYSQL_ROOT_PASSWORD: "fixture-admin-password-long-enough", SESSION_SECRET: "fixture-session-secret-more-than-32-characters" };
@@ -72,6 +74,34 @@ test("external service derivation and storage mode are reused instead of copied 
   assert.equal(bound.PORT, "8001");
   assert.equal(bound.REDIS_URL, "redis://redis:6379/0");
   assert.equal(bound.MEDIA_STORAGE_DIR, "/app/data/media");
+});
+
+test("direct migration checks the selected public entry before spawning Prisma", () => {
+  const entrypoint = fileURLToPath(new URL("../../docker/entrypoint.mjs", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "wzywt-migrate-ingress-"));
+  try {
+    for (const [settings, expectedError] of [
+      [{ PUBLIC_ORIGIN: "http://192.168.1.20:8012", SESSION_COOKIE_SECURE: "1" }, /SESSION_COOKIE_SECURE/],
+      [{ DEPLOY_ENVIRONMENT: "production", PUBLIC_ORIGIN: "https://site.example" }, /TRUSTED_PROXY_CIDRS/],
+    ]) {
+      const environment = build(settings).services.migrate.environment;
+      const result = spawnSync(process.execPath, [entrypoint, "migrate"], {
+        env: { ...environment, SystemRoot: process.env.SystemRoot }, cwd: directory, encoding: "utf8", windowsHide: true,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /supervisor\.configuration_failed/);
+      assert.match(result.stderr, expectedError);
+      assert.doesNotMatch(result.stdout, /supervisor\.child_started/);
+    }
+    for (const settings of [
+      { PUBLIC_ORIGIN: "http://localhost:8001" },
+      { PUBLIC_ORIGIN: "http://192.168.1.20:8012", SESSION_COOKIE_SECURE: "0" },
+      { DEPLOY_ENVIRONMENT: "production", PUBLIC_ORIGIN: "https://site.example", TRUSTED_PROXY_CIDRS: "10.10.0.1" },
+    ]) {
+      validateContainerIngress(runtimeEnvironment(build(settings).services.migrate.environment));
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test("in-memory override escapes Compose interpolation without putting secrets in command arguments", () => {

@@ -72,6 +72,7 @@ jobs:
           npm run test:e2e:startup -- production-public
       - run: npx playwright install --with-deps chromium webkit
       - name: Tournament roster and match submission browser regressions
+        id: browser_routes
         env:
           DEPLOY_ENVIRONMENT: local
           PUBLIC_ORIGIN: http://localhost:8001
@@ -79,16 +80,18 @@ jobs:
           node scripts/runtime/web-server.mjs --hostname 127.0.0.1 --port 8001 > /tmp/wzywt-boundaries.log 2>&1 &
           boundary_pid=$!
           trap 'kill "$boundary_pid" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent http://localhost:8001/robots.txt > /dev/null; then break; fi
-            sleep 1
-          done
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 \
+            --retry-max-time 30 --max-time 3 http://127.0.0.1:8001/robots.txt > /dev/null
+          kill -0 "$boundary_pid"
           npm run test:e2e:tournament-boundaries
           npm run test:e2e:tournament-lobby
           npm run test:e2e:public-editorial
           node tests/e2e/arena-glass.mjs
           node tests/e2e/ocr-feedback-regression.mjs
           npm run test:e2e:participation-rate
+      - name: Show Web logs for failed browser routes
+        if: failure() && steps.browser_routes.outcome == 'failure'
+        run: tail -n 80 /tmp/wzywt-boundaries.log
       - name: Combat feed and admin browser regression
         run: npm run test:e2e:combat-admin
       - name: Install isolated HTTPS proxy dependency
@@ -97,6 +100,19 @@ jobs:
         run: npm run test:e2e:proxy
       - name: Local HTTP login and private resources (desktop, Android, WebKit)
         run: npm run test:e2e:local
+
+  native-deploy:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Upgrade and roll back a native deployment with the production PM2 version
+        run: npm exec --yes --package=pm2@7.0.4 -- bash tests/deployment/test-deploy.sh --real-pm2
 
   containers:
     runs-on: ubuntu-22.04
@@ -111,19 +127,43 @@ jobs:
       - name: Generate isolated container configuration
         run: |
           node scripts/compose.mjs init
-          node -e "const fs=require('node:fs');const p='.env';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace(/^APP_RELEASE_ID=.*$/m,'APP_RELEASE_ID=ci-'+process.env.GITHUB_SHA),{mode:0o600})"
+          # The runner owns this private interface. Use a different published port from Web's internal 8001.
+          lan_ip=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+          lan_origin="http://${lan_ip}:18001"
+          node scripts/deployment/public-entry-smoke.mjs "$lan_origin" --validate-origin
+          sed -i -e "s|^APP_RELEASE_ID=.*|APP_RELEASE_ID=ci-$GITHUB_SHA|" \
+                 -e "s|^BIND_ADDRESS=.*|BIND_ADDRESS=$lan_ip|" \
+                 -e 's|^PORT=.*|PORT=18001|' \
+                 -e "s|^PUBLIC_ORIGIN=.*|PUBLIC_ORIGIN=$lan_origin|" .env
+          echo "CI_LAN_ORIGIN=$lan_origin" >> "$GITHUB_ENV"
       - name: Validate Compose including optional OCR and OSS storage
         run: node tests/deployment/test-compose-model.mjs
       - name: Start the stack directly with native Compose and the shared environment file
         run: docker compose up -d --build --wait --wait-timeout 300
       - name: Back up and verify the same stack through the optional Node manager
         run: node scripts/compose.mjs backup
+      - name: Check the resumed release, desktop and mobile redirects, and LAN HTTP session cookie
+        run: |
+          node scripts/deployment/public-entry-smoke.mjs "$CI_LAN_ORIGIN" "ci-$GITHUB_SHA"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const response = await fetch(process.env.CI_LAN_ORIGIN + '/api/auth/logout', {
+            method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10_000),
+          });
+          assert.equal(response.status, 200, 'anonymous logout on the LAN entry');
+          assert.equal((await response.json()).ok, true);
+          const cookie = response.headers.getSetCookie().find(value => value.startsWith('wzyt_session='));
+          assert.ok(cookie, 'logout must clear the session cookie');
+          assert.match(cookie, /;\s*HttpOnly(?:;|$)/i);
+          assert.match(cookie, /;\s*SameSite=Lax(?:;|$)/i);
+          assert.doesNotMatch(cookie, /;\s*Secure(?:;|$)/i, 'LAN HTTP clients must accept the session cookie');
+          NODE
       - name: Verify newly downloaded shared images without restarting Web
         run: |
           cron_id=$(docker ps --filter label=com.docker.compose.project=wzywt --filter label=com.docker.compose.service=cron --format '{{.ID}}')
           test -n "$cron_id"
           docker exec "$cron_id" node -e "require('node:fs').writeFileSync('/app/public/heroes/images/2147483646.jpg',Buffer.from([255,216,255,217]))"
-          node --input-type=module -e "import assert from 'node:assert/strict';for(const ua of ['Mozilla/5.0 Windows','Mozilla/5.0 iPhone Mobile']){const r=await fetch('http://localhost:8001/heroes/images/2147483646.jpg',{redirect:'manual',headers:{'User-Agent':ua}});assert.equal(r.status,200);assert.equal((await r.arrayBuffer()).byteLength,4)}"
+          node --input-type=module -e "import assert from 'node:assert/strict';for(const ua of ['Mozilla/5.0 Windows','Mozilla/5.0 iPhone Mobile']){const r=await fetch(process.env.CI_LAN_ORIGIN+'/heroes/images/2147483646.jpg',{redirect:'manual',headers:{'User-Agent':ua}});assert.equal(r.status,200);assert.equal((await r.arrayBuffer()).byteLength,4)}"
       - name: Container diagnostics
         if: failure()
         run: |

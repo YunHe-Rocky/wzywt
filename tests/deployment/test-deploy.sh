@@ -7,6 +7,11 @@ SCRIPT_DIR="$REPO_ROOT/scripts"
 DEPLOY_SCRIPT="$SCRIPT_DIR/deploy.sh"
 PARSER_SCRIPT="$SCRIPT_DIR/deployment/deploy-env.mjs"
 
+if [[ "${1:-}" == "--real-pm2" && "$(node -p 'process.platform')" != "linux" ]]; then
+  printf '[test-deploy] Real PM2 activation requires Linux PID and Unix socket isolation.\n' >&2
+  exit 1
+fi
+
 bash "$SCRIPT_DIR/../tests/ocr/test-ocr-python.sh"
 
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/wzywt-deploy-test.XXXXXX")"
@@ -175,6 +180,43 @@ if printf '[{"name":"verify-web","pm2_env":{"pm_cwd":"%s","status":"online","APP
   fail "foreign PM2 ownership unexpectedly passed the standalone verifier"
 fi
 
+node --input-type=module - "$VERIFY_PROCESS_CWD" "$VERIFY_WEB_PID_JSON" "$VERIFY_CRON_PID_JSON" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" "$SERVICE_PID" <<'NODE'
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+const [release, webPidFile, cronPidFile, verifier, pid] = process.argv.slice(2);
+const config = join(release, "ecosystem.config.cjs");
+const names = ["verify-web", "verify-cron"];
+const entries = ["web-server.mjs", "cron.mjs"];
+const args = ["--port", "8001"];
+writeFileSync(config, "module.exports = " + JSON.stringify({ apps: names.map((name, i) => ({
+  name, script: entries[i], args: i === 0 ? args : [],
+})) }));
+for (const file of [...entries, "legacy-next.cjs"]) writeFileSync(join(release, file), "");
+const processes = names.map((name, i) => ({ name, pid: Number(pid), pm2_env: {
+  pm_cwd: release, pm_pid_path: [webPidFile, cronPidFile][i], status: "online", APP_RELEASE_ID: "verify-release",
+  pm_exec_path: join(release, entries[i]), args: i === 0 ? args : [],
+} }));
+const env = { ...process.env, APP_DIR: release, WZYWT_ACTIVATION_PM2_CONFIG: config,
+  DEPLOY_PM2_WEB_NAME: names[0], DEPLOY_PM2_CRON_NAME: names[1] };
+const verify = (mode = "pm2-after", second = "verify-release") => spawnSync(process.execPath, [verifier, mode, release, second, ...names],
+  { env, input: JSON.stringify(processes), encoding: "utf8" });
+assert.equal(verify().status, 0);
+processes[0].pm2_env.args = ["start", ...args];
+assert.match(verify().stderr, /stale launch arguments/);
+processes[0].pm2_env.args = args;
+processes[0].pm2_env.pm_exec_path = join(release, "legacy-next.cjs");
+const stale = verify();
+assert.equal(stale.status, 1);
+assert.match(stale.stderr, /uses entry .*legacy-next\.cjs, expected .*web-server\.mjs/);
+const replacements = verify("pm2-replace", "-");
+assert.equal(replacements.status, 0, replacements.stderr);
+assert.equal(replacements.stdout.trim(), names[0]);
+processes[0].pm2_env.pm_cwd = join(release, "..");
+assert.match(verify("pm2-replace", "-").stderr, /belongs to a different cwd/);
+NODE
+
 mkdir -p -- "$TEST_ROOT/symlink-target"
 if ! ln -s -- "$TEST_ROOT/symlink-target" "$TEST_ROOT/symlink-probe" || [[ ! -L "$TEST_ROOT/symlink-probe" ]]; then
   case "$(uname -s)" in
@@ -265,13 +307,23 @@ case "$command_name" in
     if [[ "${TEST_FAIL_PM2_NEW:-0}" == "1" && "$APP_RELEASE_ID" != "$TEST_OLD_RELEASE_ID" ]]; then
       exit 41
     fi
-    resolved_cwd="$(readlink -f -- "$APP_DIR")"
-    if command -v cygpath >/dev/null 2>&1; then resolved_cwd="$(cygpath -m "$resolved_cwd")"; fi
     printf '%s\n' "$TEST_RUNTIME_PID" >"$TEST_WEB_PID_FILE"
     printf '%s\n' "$TEST_RUNTIME_PID" >"$TEST_CRON_PID_FILE"
-    printf '[{"name":"%s","pid":%s,"pm2_env":{"pm_cwd":"%s","pm_pid_path":"%s","status":"online","APP_RELEASE_ID":"%s"}},{"name":"%s","pid":%s,"pm2_env":{"pm_cwd":"%s","pm_pid_path":"%s","status":"online","APP_RELEASE_ID":"%s"}}]\n' \
-      "$DEPLOY_PM2_WEB_NAME" "$TEST_RUNTIME_PID" "$resolved_cwd" "$TEST_WEB_PID_JSON" "$APP_RELEASE_ID" \
-      "$DEPLOY_PM2_CRON_NAME" "$TEST_RUNTIME_PID" "$resolved_cwd" "$TEST_CRON_PID_JSON" "$APP_RELEASE_ID" >"$TEST_PM2_STATE"
+    node --input-type=commonjs - "$1" <<'NODE'
+const { existsSync, readFileSync, writeFileSync } = require("node:fs");
+const { resolve } = require("node:path");
+const { apps } = require(process.argv[2]);
+const file = process.env.TEST_PM2_STATE;
+const existing = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+const pidFiles = [process.env.TEST_WEB_PID_JSON, process.env.TEST_CRON_PID_JSON];
+writeFileSync(file, JSON.stringify(apps.map((app, index) => ({
+  name: app.name, pid: Number(process.env.TEST_RUNTIME_PID), pm2_env: {
+    pm_cwd: process.env.APP_DIR, args: app.args,
+    pm_exec_path: existing.find(process => process.name === app.name)?.pm2_env.pm_exec_path ?? resolve(process.env.APP_DIR, app.script),
+    pm_pid_path: pidFiles[index], status: "online", APP_RELEASE_ID: process.env.APP_RELEASE_ID,
+  },
+}))));
+NODE
     ;;
   stop)
     web_name="${1:-}"
@@ -285,7 +337,12 @@ case "$command_name" in
     printf 'pm2 save\n' >>"$TEST_COMMAND_LOG"
     ;;
   delete)
-    printf '[]\n' >"$TEST_PM2_STATE"
+    node --input-type=commonjs - "$@" <<'NODE'
+const { readFileSync, writeFileSync } = require("node:fs");
+const file = process.env.TEST_PM2_STATE;
+const retained = JSON.parse(readFileSync(file, "utf8")).filter(app => !process.argv.slice(2).includes(app.name));
+writeFileSync(file, JSON.stringify(retained));
+NODE
     printf 'pm2 delete %s\n' "$*" >>"$TEST_COMMAND_LOG"
     ;;
   logs)
@@ -397,14 +454,13 @@ else
 fi
 
 prepare_case() {
-  local name="$1" case_dir base source archive old_process_cwd
+  local name="$1" case_dir base source archive
   local service_pid_file service_lock_file web_pid_file cron_pid_file
   local service_pid_json service_lock_json web_pid_json cron_pid_json nginx_json
   case_dir="$TEST_ROOT/$name"
   base="$case_dir/app"
   source="$case_dir/app/source"
   archive="$case_dir/archive"
-  old_process_cwd="$base/releases/old-release"
   service_pid_file="$case_dir/mysql.pid"
   service_lock_file="$case_dir/mysql.lock"
   web_pid_file="$case_dir/web.pid"
@@ -415,7 +471,6 @@ prepare_case() {
   cron_pid_json="$cron_pid_file"
   nginx_json="$FAKE_BIN/nginx"
   if command -v cygpath >/dev/null 2>&1; then
-    old_process_cwd="$(cygpath -m "$old_process_cwd")"
     service_pid_json="$(cygpath -m "$service_pid_file")"
     service_lock_json="$(cygpath -m "$service_lock_file")"
     web_pid_json="$(cygpath -m "$web_pid_file")"
@@ -427,8 +482,29 @@ prepare_case() {
   cp -- "$REPO_ROOT/src/lib/public-origin.ts" "$REPO_ROOT/src/lib/request-ip.ts" "$source/src/lib/"
   cp -R -- "$REPO_ROOT/scripts/." "$source/scripts/"
   printf '{"name":"renamed-package-%s"}\n' "$name" >"$source/package.json"
-  printf 'module.exports = { apps: [] };\n' >"$base/releases/old-release/ecosystem.config.js"
-  printf 'module.exports = { apps: [] };\n' >"$archive/ecosystem.config.js"
+  for tree in "$base/releases/old-release" "$archive"; do
+    local worker web_entry="web.mjs" web_args='["--port", "18081"]'
+    if [[ "$tree" == "$base/releases/old-release" ]]; then
+      web_entry="legacy-web.cjs"
+      web_args='["start", "--port", "18081"]'
+    fi
+    for worker in legacy-web.cjs web.mjs cron.mjs; do
+      cat >"$tree/$worker" <<JS
+const fs = process.getBuiltinModule("node:fs");
+fs.writeFileSync("$worker.starting", JSON.stringify({
+  pid: process.pid, args: process.argv.slice(2), release: process.env.APP_RELEASE_ID,
+}));
+fs.renameSync("$worker.starting", "$worker.started");
+setInterval(() => {}, 60000);
+JS
+    done
+    cat >"$tree/ecosystem.config.js" <<JS
+module.exports = { apps: [
+  { name: "$name-web", script: "$web_entry", args: $web_args },
+  { name: "$name-cron", script: "cron.mjs", args: [] },
+].map(app => ({ ...app, cwd: process.env.APP_DIR, env: { APP_RELEASE_ID: process.env.APP_RELEASE_ID } })) };
+JS
+  done
   mkdir -p -- "$archive/scripts/maintenance"
   cat >"$archive/scripts/maintenance/redis-doctor.mjs" <<'JS'
 import { appendFileSync } from "node:fs";
@@ -514,9 +590,9 @@ DATABASE_URL=mysql://app:password@127.0.0.1:$SERVICE_PORT/app
 SESSION_SECRET=\$(touch "$case_dir/pwned")
 ENV
 
-  printf '[{"name":"%s-web","pid":%s,"pm2_env":{"pm_cwd":"%s","pm_pid_path":"%s","status":"online","APP_RELEASE_ID":"old-release"}},{"name":"%s-cron","pid":%s,"pm2_env":{"pm_cwd":"%s","pm_pid_path":"%s","status":"online","APP_RELEASE_ID":"old-release"}}]\n' \
-    "$name" "$SERVICE_PID" "$old_process_cwd" "$web_pid_json" \
-    "$name" "$SERVICE_PID" "$old_process_cwd" "$cron_pid_json" >"$case_dir/pm2-state.json"
+  printf '[{"name":"%s-web","pid":%s,"pm2_env":{"pm_cwd":"%s","pm_exec_path":"%s/legacy-web.cjs","pm_pid_path":"%s","status":"online","APP_RELEASE_ID":"old-release"}},{"name":"%s-cron","pid":%s,"pm2_env":{"pm_cwd":"%s","pm_exec_path":"%s/cron.mjs","pm_pid_path":"%s","status":"online","APP_RELEASE_ID":"old-release"}}]\n' \
+    "$name" "$SERVICE_PID" "$base/current" "$base/current" "$web_pid_json" \
+    "$name" "$SERVICE_PID" "$base/current" "$base/current" "$cron_pid_json" >"$case_dir/pm2-state.json"
   : >"$case_dir/commands.log"
   printf '%s\n' "$case_dir"
 }
@@ -600,6 +676,81 @@ run_stop() {
 export PUBLIC_ORIGIN=https://localhost:8443
 export MEDIA_STORAGE_DIR=/tmp/wzywt-ci-media
 export AVATAR_DIR=/tmp/wzywt-ci-avatars
+
+if [[ "${1:-}" == "--real-pm2" ]]; then
+  real_case="$(prepare_case native)"
+  export TEST_REAL_PM2_BIN="$(type -P pm2)"
+  [[ -x "$TEST_REAL_PM2_BIN" ]] || fail "pm2 is required on PATH for the native release test"
+  export TEST_REAL_PATH="$PATH" TEST_PM2_HOME="$real_case/app/shared/pm2"
+  # PM2 accepts socket/path overrides in the parent environment. Start every
+  # invocation (including version detection and cleanup) with only fixture values.
+  cat >"$FAKE_BIN/pm2" <<'SH'
+#!/usr/bin/env bash
+exec env -i PATH="$TEST_REAL_PATH" HOME="$TEST_PM2_HOME" PM2_HOME="$TEST_PM2_HOME" \
+  APP_DIR="${APP_DIR:-}" APP_RELEASE_ID="${APP_RELEASE_ID:-}" "$TEST_REAL_PM2_BIN" "$@"
+SH
+  sed -i '/^DEPLOY_PM2_VERSION_PATTERN=/d' "$real_case/project.env"
+  trap 'status=$?; "$FAKE_BIN/pm2" kill >/dev/null || status=1; cleanup; exit "$status"' EXIT
+  current="$real_case/app/current"
+  APP_DIR="$current" APP_RELEASE_ID=old-release "$FAKE_BIN/pm2" start "$current/ecosystem.config.js"
+  "$FAKE_BIN/pm2" jlist >"$real_case/initial.json"
+
+  assert_native_release() {
+    local expected_entry="$1"
+    "$FAKE_BIN/pm2" jlist >"$real_case/active.json"
+    node --input-type=module - "$real_case" "$expected_entry" <<'NODE'
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { basename, join } from "node:path";
+import { setTimeout } from "node:timers/promises";
+const [dir, webEntry] = process.argv.slice(2);
+const read = name => JSON.parse(readFileSync(join(dir, name), "utf8"));
+const release = realpathSync(join(dir, "app/current"));
+const active = read("active.json");
+const cron = apps => apps.find(app => app.name === "native-cron");
+assert.equal(cron(active).pm_id, cron(read("initial.json")).pm_id, "Cron should retain its PM2 registration");
+const webArgs = webEntry === "legacy-web.cjs" ? ["start", "--port", "18081"] : ["--port", "18081"];
+for (const app of active) {
+  const web = app.name === "native-web";
+  const marker = join(release, (web ? webEntry : "cron.mjs") + ".started");
+  // PM2 may report online before the worker has run its first statement.
+  let observed;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (existsSync(marker)) observed = JSON.parse(readFileSync(marker, "utf8"));
+    if (observed?.pid === app.pid) break;
+    await setTimeout(100);
+  }
+  assert.deepEqual(observed, { pid: app.pid, args: web ? webArgs : [], release: basename(release) });
+}
+for (const apps of [active.map(app => app.pm2_env), read("app/shared/pm2/dump.pm2")]) {
+  assert.deepEqual(apps.map(app => app.name).sort(), ["native-cron", "native-web"]);
+  for (const app of apps) {
+    const web = app.name === "native-web";
+    assert.equal(realpathSync(app.pm_exec_path), join(release, web ? webEntry : "cron.mjs"));
+    assert.equal(app.APP_RELEASE_ID, basename(release));
+    assert.deepEqual(app.args ?? [], web ? webArgs : []);
+  }
+}
+NODE
+  }
+
+  if run_deploy "$real_case" TEST_FAIL_PUBLIC_SMOKE=1 >"$real_case/rollback.log" 2>&1; then
+    fail "public smoke failure unexpectedly succeeded with real PM2"
+  fi
+  if ! grep -F 'was rolled back: public release and redirect smoke did not pass' "$real_case/rollback.log"; then
+    cat -- "$real_case/rollback.log" >&2
+    fail "native deployment failed before reaching the public smoke rollback"
+  fi
+  assert_current_is_old "$real_case"
+  assert_native_release legacy-web.cjs
+  if ! run_deploy "$real_case" >"$real_case/deploy.log" 2>&1; then
+    cat -- "$real_case/deploy.log" >&2
+    fail "native deployment did not recover on retry"
+  fi
+  assert_native_release web.mjs
+  printf '[test-deploy] PASS: real PM2 upgrade, rollback and saved process entries\n'
+  exit 0
+fi
 
 relative_backup_case="$(prepare_case relative-backup)"
 if DEPLOY_DB_BACKUP_DIR=relative-backups run_deploy "$relative_backup_case" --check >"$relative_backup_case/check.log" 2>&1; then
@@ -778,6 +929,8 @@ assert_contains "$success_case/deploy.log" "command pm2 ->"
 assert_contains "$success_case/deploy.log" "(6.7.1)"
 assert_not_contains "$success_case/deploy.log" "(-------------)"
 assert_contains "$success_case/commands.log" "pm2 save"
+assert_contains "$success_case/commands.log" "pm2 delete success-web"
+assert_not_contains "$success_case/commands.log" "pm2 delete success-web success-cron"
 assert_contains "$success_case/commands.log" "public-entry https://arena.example"
 assert_not_contains "$success_case/commands.log" "systemctl start"
 assert_contains "$success_case/commands.log" "redis authentication check"
@@ -869,6 +1022,8 @@ fi
 assert_current_is_old "$public_failure_case"
 assert_contains "$public_failure_case/deploy.log" "public release and redirect smoke did not pass"
 assert_contains "$public_failure_case/deploy.log" "was rolled back"
+[[ "$(grep -Fxc 'pm2 delete public-failure-web' "$public_failure_case/commands.log")" == "2" ]] \
+  || fail "upgrade and rollback must each re-register the changed Web entry"
 assert_not_contains "$public_failure_case/deploy.log" "is active and healthy"
 
 pm2_failure_case="$(prepare_case pm2-failure)"

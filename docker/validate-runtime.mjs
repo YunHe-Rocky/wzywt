@@ -1,3 +1,11 @@
+import { resolveDeploymentEntry } from "../src/lib/public-origin.ts";
+import { assertProxyConfiguration } from "../src/lib/request-ip.ts";
+
+export function validateContainerIngress(environment) {
+  resolveDeploymentEntry(environment.PUBLIC_ORIGIN || "", environment.DEPLOY_ENVIRONMENT, environment.SESSION_COOKIE_SECURE);
+  assertProxyConfiguration(environment);
+}
+
 // Shared lightweight checks for direct Compose startup. Messages contain only
 // setting names, never configured credential values.
 export function requireRuntimeSecret(value, name, minLength) {

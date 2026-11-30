@@ -57,6 +57,10 @@ function checkModel(model, config, project, label) {
   validateStorageModel(model, storage);
   assert.equal(model.services["mysql-client"].environment.MYSQL_PWD, secret);
   assert.equal(model.services.web.environment.PUBLIC_ORIGIN, config.PUBLIC_ORIGIN);
+  for (const key of ["DEPLOY_ENVIRONMENT", "PUBLIC_ORIGIN", "SESSION_COOKIE_SECURE", "TRUSTED_PROXY_CIDRS"]) {
+    assert.equal(model.services.migrate.environment[key], config[key], `${label}: migrate validates the configured ${key}`);
+  }
+  assert.equal(model.services.migrate.environment.SESSION_SECRET, undefined);
   assert.equal(model.services.web.environment.RESOURCE_EXTERNAL_RPS, "12");
   for (const role of ["web", "cron"]) {
     for (const key of ["MEDIA_USER_STORED_QUOTA_BYTES", "MEDIA_USER_DAILY_QUOTA_BYTES", "MEDIA_GLOBAL_STORED_QUOTA_BYTES", "MEDIA_MIN_FREE_BYTES"]) {

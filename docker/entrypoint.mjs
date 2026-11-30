@@ -2,8 +2,8 @@ import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { constants } from "node:os";
 import { runtimeEnvironment } from "./runtime-env.mjs";
-import { validateRuntimeCredentials } from "./validate-runtime.mjs";
-import { resolveDeploymentEntry, resolveOcrEndpoint } from "../src/lib/public-origin.ts";
+import { validateContainerIngress, validateRuntimeCredentials } from "./validate-runtime.mjs";
+import { resolveOcrEndpoint } from "../src/lib/public-origin.ts";
 import { assertContainerStorage } from "../scripts/compose/compose-storage.mjs";
 import { runtimeLog, installRuntimeConsole } from "../src/lib/runtime-logging.mjs";
 import { watchChild } from "../scripts/runtime/runtime-liveness.mjs";
@@ -15,6 +15,7 @@ installRuntimeConsole();
 try {
   const environment = runtimeEnvironment(process.env);
   validateRuntimeCredentials(environment, mode);
+  validateContainerIngress(environment);
   const command = runtimeCommand(mode, environment);
   const args = [...command.nodeArgs, command.script, ...command.args];
   environment.APP_ROLE = mode === "sync-heroes" ? "job" : mode;
@@ -22,7 +23,6 @@ try {
   if (mode === "cron") environment.APP_HEARTBEAT_FILE = "/tmp/wzywt-cron-heartbeat";
   if (mode !== "migrate") {
     assertContainerStorage(environment.STORAGE_MODE);
-    resolveDeploymentEntry(environment.PUBLIC_ORIGIN || "", environment.DEPLOY_ENVIRONMENT, environment.SESSION_COOKIE_SECURE);
     if (environment.MATCH_OCR_ENDPOINT) {
       resolveOcrEndpoint(environment.MATCH_OCR_ENDPOINT, environment.DEPLOY_ENVIRONMENT, true, environment.MATCH_OCR_INTERNAL_HOST);
     }

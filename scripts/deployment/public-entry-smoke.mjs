@@ -14,24 +14,35 @@ const wechatClients = [
 export async function verifyPublicEntry(origin, expectedRelease) {
   origin = parsePublicOrigin(origin);
   assert.ok(expectedRelease, "Expected release ID is required");
-  const request = (path, ua) => fetch(`${origin}${path}`, {
-    redirect: "manual", signal: AbortSignal.timeout(10_000),
-    headers: { "User-Agent": ua, "Cache-Control": "no-cache" },
-  });
+  const request = async (path, ua, status, client) => {
+    let response;
+    try {
+      response = await fetch(`${origin}${path}`, {
+        redirect: "manual", signal: AbortSignal.timeout(10_000),
+        headers: { "User-Agent": ua, "Cache-Control": "no-cache" },
+      });
+    } catch (error) {
+      throw new Error(`${client} GET ${path} failed (${error.cause?.code ?? error.name})`, { cause: error });
+    }
+    if (response.status !== status) {
+      const retry = response.headers.get("retry-after");
+      await response.body?.cancel();
+      const hint = /^\d{1,8}$/.test(retry ?? "") ? ` (Retry-After: ${retry}s)` : "";
+      throw new Error(`${client} GET ${path}: expected HTTP ${status}, received HTTP ${response.status}${hint}`);
+    }
+    return response;
+  };
   const checkRedirect = async (path, ua, location, label) => {
-    const response = await request(path, ua);
+    const response = await request(path, ua, 307, label);
     await response.body?.cancel();
-    assert.equal(response.status, 307, `${label}: expected temporary redirect for ${path}`);
     assert.equal(response.headers.get("location"), `${origin}${location}`, `${label}: wrong public redirect for ${path}`);
   };
   const checkAccessible = async (path, ua, label) => {
-    const response = await request(path, ua);
+    const response = await request(path, ua, 200, label);
     await response.body?.cancel();
-    assert.equal(response.status, 200, `${label}: entry must be accessible: ${path}`);
     assert.equal(response.headers.get("location"), null, `${label}: unexpected redirect for ${path}`);
   };
-  const health = await request("/api/health", desktop);
-  assert.equal(health.status, 200, "Public health must be HTTP 200");
+  const health = await request("/api/health", desktop, 200, "健康检查");
   const body = await health.json();
   assert.equal(body.ok, true, "Public health must be ready");
   assert.equal(body.releaseId, expectedRelease, "Public health must match the activated release");
@@ -44,7 +55,7 @@ export async function verifyPublicEntry(origin, expectedRelease) {
     ["/m/me?tab=history", mobile, "/m/login?redirect=%2Fm%2Fme%3Ftab%3Dhistory"],
     ["/m/heroes?role=mid", desktop, "/heroes?role=mid"],
   ]) {
-    await checkRedirect(path, ua, location, "浏览器");
+    await checkRedirect(path, ua, location, ua === mobile ? "手机浏览器" : "桌面浏览器");
   }
   for (const path of ["/api/health", "/robots.txt"]) {
     await checkAccessible(path, mobile, "手机 API/静态文件");
