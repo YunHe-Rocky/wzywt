@@ -1,349 +1,268 @@
 "use client";
 
-import "@/web/styles/yanwu-workspaces.css";
-import { PageHeading } from "@/web/components/arena/PageHeading";
-import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
-import { useEffect, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useAuth } from "@/features/auth/client";
-import { CalendarModal } from "@/web/components/ui/CalendarModal";
-import { createTournament, listTournaments, joinTournament, joinTournamentByCode, type JoinRoomPreview, } from "@/features/tournaments/client/api";
-import { RoomCapacity } from "@/web/components/tournament/RoomCapacity";
-import { JoinRoomPreviewModal } from "@/web/components/tournament/JoinRoomPreviewModal";
+import { protectedPageLoginRedirect } from "@/features/auth/redirect";
 import { usePageResources } from "@/features/resource-scheduler/client";
-interface Tournament {
-    id: number;
-    name: string;
-    code: string;
-    deadline: string;
-    status: string;
-    _count: {
-        players: number;
-    };
-    admins: {
-        userId: number;
-        role: string;
-    }[];
+import { createTournament, joinTournament, joinTournamentByCode, listPublicRooms, type JoinRoomPreview } from "@/features/tournaments/client/api";
+import { normalizeTournamentDraft, ROOM_CODE_PATTERN, TOURNAMENT_ANNOUNCEMENT_MAX_LENGTH, TOURNAMENT_CAPACITY, TOURNAMENT_NAME_MAX_LENGTH } from "@/features/tournaments/model";
+import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
+import { CalendarModal } from "@/web/components/ui/CalendarModal";
+import { JoinRoomPreviewModal } from "./JoinRoomPreviewModal";
+import { RoomCodeInput } from "./RoomCodeInput";
+import { TournamentLobbyRooms, type LobbyData } from "./TournamentLobbyRooms";
+
+const shell = "tournament-lobby page-shell page-shell--wide";
+
+function LobbyBanner() {
+  return <header className="lobby-banner">
+    <div className="lobby-banner-copy">
+      <p className="lobby-format"><b>5V5</b> 好友赛</p>
+      <h1>赛事大厅</h1>
+      <p className="lobby-banner-caption"><ArenaIcon name="users" width="16" height="16" />每房 {TOURNAMENT_CAPACITY} 人</p>
+    </div>
+  </header>;
 }
+
+function GuestLobby({ prefix, pathname }: { prefix: string; pathname: string }) {
+  const [target, setTarget] = useState(pathname);
+  const [rooms, setRooms] = useState<LobbyData | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setError("");
+    void listPublicRooms(controller.signal).then(({ ok, data }) => {
+      if (!ok || !Array.isArray(data.tournaments)) throw new Error(data.error || "公开房间暂时无法读取");
+      if (!controller.signal.aborted) setRooms({ tournaments: [], publicTournaments: data.tournaments });
+    }).catch((cause) => {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "公开房间暂时无法读取");
+    });
+    return () => controller.abort();
+  }, [attempt]);
+  useEffect(() => {
+    const update = () => setTarget(pathname + window.location.search + window.location.hash);
+    update();
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, [pathname]);
+  return <div className={shell}>
+    <div className="lobby-front"><LobbyBanner />
+    <section className="lobby-access">
+      <div><h2>登录后加入房间</h2><p>用好友发来的房间号参赛，也可以自己开一局。</p></div>
+      <Link className="btn-primary" href={protectedPageLoginRedirect(target)}>登录并进入</Link>
+    </section></div>
+    {rooms ? <TournamentLobbyRooms initial={rooms} prefix={prefix} /> : error
+      ? <p className="lobby-error" role="alert">{error} <button className="btn-subtle" onClick={() => setAttempt(attempt + 1)}>重试</button></p>
+      : <p className="lobby-loading" role="status">正在读取公开房间…</p>}
+  </div>;
+}
+
 export function TournamentList() {
-    const { user, loaded } = useAuth();
-    const pathname = usePathname();
-    const prefix = /^\/m(?:\/|$)/.test(pathname) ? "/m" : "";
-    if (!loaded) {
-        return (
-            <div className="page-shell page-shell--wide" role="status" aria-label="正在加载赛事大厅">
-                <div className="skeleton" style={{ height: 300 }} />
-            </div>
-        );
-    }
-    if (!user) {
-        return (
-            <div className="page-shell page-shell--wide">
-                <PageHeading eyebrow="好友内战" title="赛事大厅" description="开个房间，或输入朋友发来的房间号。人齐之后，分队开打。" />
-                <section className="arena-lobby-gate">
-                    <div className="arena-empty-emblem"><ArenaIcon name="swords" /></div>
-                    <div className="arena-eyebrow">朋友组的局，在这里碰头</div>
-                    <h2>先登录，再入队。</h2>
-                    <p>登录后就能开房间、加入好友，<br />你的分路偏好和对局记录也会留在这里。</p>
-                    <Link className="btn-primary" href={`${prefix}/login?redirect=${encodeURIComponent(pathname)}`}>
-                        登录并进入<ArenaIcon name="arrow" />
-                    </Link>
-                    <Link className="arena-text-link" href={prefix || "/"}>返回首页查看公开房间</Link>
-                </section>
-            </div>
-        );
-    }
-    return <AuthenticatedTournamentList />;
+  const { user, loaded } = useAuth();
+  const pathname = usePathname();
+  const prefix = /^\/m(?:\/|$)/.test(pathname) ? "/m" : "";
+  if (!loaded) return <div className={shell}><div className="lobby-loading skeleton" role="status" aria-label="正在加载赛事大厅" /></div>;
+  if (!user) return <GuestLobby pathname={pathname} prefix={prefix} />;
+  return <AuthenticatedTournamentList key={user.userId} userId={user.userId} prefix={prefix} />;
 }
-function AuthenticatedTournamentList() {
-    const [tournaments, setTournaments] = useState<Tournament[]>([]);
-    const [publicTournaments, setPublicTournaments] = useState<Tournament[]>([]);
-    const [name, setName] = useState("");
-    const [deadline, setDeadline] = useState("");
-    const [isPublic, setIsPublic] = useState(true);
-    const [joinCode, setJoinCode] = useState("");
-    const [announcement, setAnnouncement] = useState("");
-    const [error, setError] = useState("");
-    const [showCalendar, setShowCalendar] = useState(false);
-    const [showMore, setShowMore] = useState(false);
-    const [joinPreview, setJoinPreview] = useState<JoinRoomPreview | null>(null);
-    const [joining, setJoining] = useState(false);
-    const [creating, setCreating] = useState(false);
-    const [lookingUpRoom, setLookingUpRoom] = useState(false);
-    const [createOpen, setCreateOpen] = useState(false);
-    const [nextCursors, setNextCursors] = useState<{
-        tournaments: number | null;
-        publicTournaments: number | null;
-    }>({ tournaments: null, publicTournaments: null });
-    const [loadingMore, setLoadingMore] = useState<"tournaments" | "publicTournaments" | null>(null);
-    const router = useRouter();
-    const pathname = usePathname();
-    const prefix = /^\/m(?:\/|$)/.test(pathname) ? "/m" : "";
-    const { immediate, loading, error: resourceError } = usePageResources("tournaments");
-    useEffect(() => {
-        const showLinkedTask = () => {
-            if (window.location.hash === "#create-room") setCreateOpen(true);
-        };
-        showLinkedTask();
-        window.addEventListener("hashchange", showLinkedTask);
-        return () => window.removeEventListener("hashchange", showLinkedTask);
-    }, []);
-    useEffect(() => {
-        const data = immediate["tournaments.lobby"]?.data as {
-            tournaments?: Tournament[];
-            publicTournaments?: Tournament[];
-            nextCursors?: {
-                tournaments: number | null;
-                publicTournaments: number | null;
-            };
-        } | undefined;
-        if (data?.tournaments)
-            setTournaments(data.tournaments);
-        if (data?.publicTournaments)
-            setPublicTournaments(data.publicTournaments);
-        if (data?.nextCursors)
-            setNextCursors(data.nextCursors);
-    }, [immediate]);
-    async function loadMore(kind: "tournaments" | "publicTournaments") {
-        const cursor = nextCursors[kind];
-        if (!cursor || loadingMore)
-            return;
-        setLoadingMore(kind);
-        try {
-            const { ok, data } = await listTournaments({ [kind]: cursor });
-            if (!ok) {
-                setError(data.error || "加载更多赛事失败");
-                return;
-            }
-            const items = Array.isArray(data[kind]) ? data[kind] as Tournament[] : [];
-            if (kind === "tournaments")
-                setTournaments((current) => [...current, ...items]);
-            else
-                setPublicTournaments((current) => [...current, ...items]);
-            const returned = data.nextCursors as {
-                tournaments?: number | null;
-                publicTournaments?: number | null;
-            } | undefined;
-            setNextCursors((current) => ({ ...current, [kind]: returned?.[kind] ?? null }));
-        }
-        finally {
-            setLoadingMore(null);
-        }
+
+type Operation = "create" | "preview" | "join";
+
+function AuthenticatedTournamentList({ prefix, userId }: { prefix: string; userId: number }) {
+  const router = useRouter();
+  const { immediate, leaseId, loading, error: resourceError, loadResource, retry } = usePageResources("tournaments");
+  const resource = immediate["tournaments.lobby"];
+  const rooms = resource?.data as LobbyData | undefined;
+  const listsReady = Boolean(rooms);
+  const [name, setName] = useState("");
+  const [deadline, setDeadline] = useState("");
+  const [isPublic, setIsPublic] = useState(true);
+  const [announcement, setAnnouncement] = useState("");
+  const [joinCode, setJoinCode] = useState("");
+  const [showCreate, setShowCreate] = useState(false);
+  const [showCalendar, setShowCalendar] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+  const [joinPreview, setJoinPreview] = useState<JoinRoomPreview | null>(null);
+  const [pendingCode, setPendingCode] = useState<string | null>(null);
+  const [operation, setOperation] = useState<Operation | null>(null);
+  const [navigating, startTransition] = useTransition();
+  const [failure, setFailure] = useState<{ operation: Operation; message: string } | null>(null);
+  const [refreshError, setRefreshError] = useState("");
+  const requestLock = useRef(false);
+  const roomCodeInput = useRef<HTMLInputElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const busy = operation !== null || navigating;
+
+  useEffect(() => {
+    const followAnchor = () => {
+      const hash = window.location.hash;
+      if (hash === "#create-room") {
+        setShowCreate(true);
+        nameInput.current?.focus();
+      } else if (hash === "#join-room") {
+        roomCodeInput.current?.focus();
+      }
+    };
+    followAnchor();
+    window.addEventListener("hashchange", followAnchor);
+    return () => window.removeEventListener("hashchange", followAnchor);
+  }, []);
+
+  useEffect(() => {
+    if (showCreate) nameInput.current?.focus();
+  }, [showCreate]);
+
+  useEffect(() => {
+    if (!listsReady || window.location.hash !== "#lobby-tournaments") return;
+    const heading = document.getElementById("lobby-tournaments");
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "start" });
+  }, [listsReady]);
+
+  useEffect(() => {
+    setRefreshError("");
+    if (!leaseId) return;
+    const controller = new AbortController();
+    let refreshing = false;
+    const refresh = async () => {
+      if (document.visibilityState !== "visible" || refreshing) return;
+      refreshing = true;
+      try {
+        await loadResource("tournaments.lobby", true, controller.signal);
+        if (!controller.signal.aborted) setRefreshError("");
+      } catch (cause) {
+        if (!controller.signal.aborted) setRefreshError(cause instanceof Error ? cause.message : "房间列表刷新失败");
+      } finally {
+        refreshing = false;
+      }
+    };
+    const restorePage = (event: PageTransitionEvent) => { if (event.persisted) void refresh(); };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("pageshow", restorePage);
+    return () => {
+      controller.abort();
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("pageshow", restorePage);
+    };
+  }, [leaseId, loadResource]);
+
+  async function perform(kind: Operation, work: () => Promise<void>) {
+    if (requestLock.current || navigating) return;
+    requestLock.current = true;
+    setOperation(kind);
+    setFailure(null);
+    try {
+      await work();
+    } catch (cause) {
+      setFailure({ operation: kind, message: cause instanceof Error ? cause.message : "请求失败，请重试" });
+      if (kind === "join") setJoinPreview(null);
+    } finally {
+      requestLock.current = false;
+      setOperation(null);
+      setPendingCode(null);
     }
-    async function create() {
-        if (creating) return;
-        setError("");
-        if (!name || !deadline) {
-            setError("请填写完整");
-            return;
-        }
-        setCreating(true);
-        try {
-            const { ok, data } = await createTournament({
-                name,
-                deadline: new Date(deadline).toISOString(),
-                isPublic,
-                announcement: announcement || undefined,
-            });
-            if (!ok) {
-                setError(data.error || "创建失败");
-                return;
-            }
-            setName("");
-            setDeadline("");
-            setAnnouncement("");
-            setShowMore(false);
-            router.push(`${prefix}/tournaments/${data.tournament.id}`);
-        } catch {
-            setError("创建房间失败，请检查连接后重试，已填写的内容会保留。");
-        } finally {
-            setCreating(false);
-        }
-    }
-    async function joinByCode() {
-        if (lookingUpRoom) return;
-        setError("");
-        if (!joinCode.trim()) {
-            setError("请输入赛事号");
-            return;
-        }
-        setLookingUpRoom(true);
-        try {
-            const { ok, data } = await joinTournamentByCode(joinCode.trim());
-            if (!ok) {
-                setError(data.error || "加入失败");
-                return;
-            }
-            setJoinPreview(data);
-        } catch {
-            setError("暂时查不到房间，请检查连接后重试。");
-        } finally {
-            setLookingUpRoom(false);
-        }
-    }
-    async function confirmJoin() {
-        if (!joinPreview || joining)
-            return;
-        if (joinPreview.existing) {
-            router.push(`${prefix}/tournaments/${joinPreview.room.id}`);
-            return;
-        }
-        setJoining(true);
-        try {
-            const { ok, data } = await joinTournament(joinPreview.room.id);
-            if (!ok) {
-                setError(data.error || "加入失败");
-                setJoinPreview(null);
-                return;
-            }
-            router.push(`${prefix}/tournaments/${joinPreview.room.id}`);
-        } catch {
-            setError("加入失败，请检查连接后重试。");
-            setJoinPreview(null);
-        } finally {
-            setJoining(false);
-        }
-    }
-    function renderRooms(items: Tournament[], title: string, kind: "tournaments" | "publicTournaments") {
-        return (
-            <section id={kind === "tournaments" ? "my-rooms" : "open-rooms"} className="yanwu-room-section" aria-label={title}>
-                <div className="yanwu-workspace-heading">
-                    <div>
-                        <span className="feature-kicker">{kind === "tournaments" ? "MY ROOMS" : "OPEN ROOMS"}</span>
-                        <h2>{title}</h2>
-                    </div>
-                    <span>{items.length} 间</span>
-                </div>
-                <div className="yanwu-room-list">
-                    {items.map((room, index) => {
-                        const status = room.status === "completed" ? "已分队"
-                            : room.status === "recruiting" ? "报名中"
-                            : room.status === "locked" && room._count.players >= 10 ? "满员已截止"
-                            : "报名已截止";
-                        return (
-                            <article className="yanwu-room-row" key={room.id}>
-                                <span className="yanwu-room-number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-                                <div className="yanwu-room-copy">
-                                    <h3>{room.name}</h3>
-                                    <p>房间号 <strong>{room.code}</strong></p>
-                                    <div className="yanwu-room-meta">
-                                        <span className="feature-status">{status}</span>
-                                        <time dateTime={room.deadline}>
-                                            {new Date(room.deadline).toLocaleString("zh-CN", {
-                                                month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"
-                                            })} 截止
-                                        </time>
-                                    </div>
-                                </div>
-                                <RoomCapacity count={room._count.players} />
-                                <button
-                                    className={room.status === "recruiting" ? "btn-primary" : "btn-subtle"}
-                                    onClick={() => router.push(`${prefix}/tournaments/${room.id}`)}
-                                    aria-label={`查看房间：${room.name}`}
-                                >
-                                    查看房间<ArenaIcon name="arrow" />
-                                </button>
-                            </article>
-                        );
-                    })}
-                </div>
-                {nextCursors[kind] && (
-                    <button className="btn-subtle yanwu-room-more" disabled={Boolean(loadingMore)} onClick={() => void loadMore(kind)}>
-                        {loadingMore === kind ? "加载中…" : `加载更多${title}`}
-                    </button>
-                )}
-            </section>
-        );
-    }
-    return (
-        <div className="tournament-list page-shell page-shell--wide">
-            <div className="yanwu-lobby-opening">
-                <div className="yanwu-lobby-intro">
-                    <PageHeading eyebrow="赛事大厅 · ROOM HALL" title="找到队友，准备开局。" description="有房间号直接加入；已经参加的房间，随时回来继续。" />
-                    <nav className="yanwu-lobby-shortcuts" aria-label="赛事大厅快捷操作">
-                        {tournaments.length > 0 && <a href="#my-rooms">我的赛事 <strong>{tournaments.length}</strong></a>}
-                        {publicTournaments.length > 0 && <a href="#open-rooms">公开赛事 <strong>{publicTournaments.length}</strong></a>}
-                        <button type="button" aria-expanded={createOpen} aria-controls="create-room-fields" onClick={() => {
-                            setCreateOpen(true);
-                            window.requestAnimationFrame(() => document.getElementById("room-name")?.focus());
-                        }}>创建新房间<ArenaIcon name="arrow" /></button>
-                    </nav>
-                </div>
-                <section id="join-room" className="yanwu-room-join" aria-labelledby="join-room-title">
-                    <span className="feature-kicker">朋友发来了房间号？</span>
-                    <h2 id="join-room-title">用房间号加入</h2>
-                    <div className="yanwu-room-join-fields">
-                        <input
-                            type="text"
-                            aria-label="6 位房间号"
-                            placeholder="输入 6 位房间号"
-                            value={joinCode}
-                            onChange={e => setJoinCode(e.target.value)}
-                            onKeyDown={e => {
-                                if (e.key === "Enter") void joinByCode();
-                            }}
-                            maxLength={6}
-                            autoComplete="off"
-                            autoCapitalize="characters"
-                            spellCheck={false}
-                        />
-                        <button disabled={lookingUpRoom} onClick={joinByCode} className="btn-primary">{lookingUpRoom ? "查找中…" : "查找房间"}</button>
-                    </div>
-                    <p>先查看房间信息，再确认加入。</p>
-                </section>
-            </div>
-            <details id="create-room" className="yanwu-room-create" open={createOpen} onToggle={event => setCreateOpen(event.currentTarget.open)}>
-                <summary>
-                    <span><strong id="create-room-title">开一间房，等好友来。</strong><small>填写名称与截止时间，满 10 人后即可分队。</small></span>
-                    <span className="yanwu-create-toggle">{createOpen ? "收起表单" : "创建房间"}<ArenaIcon name="arrow" /></span>
-                </summary>
-                <div id="create-room-fields" className="yanwu-room-create-fields">
-                    <label>
-                        赛事名称
-                        <input id="room-name" type="text" placeholder="给这一局起个名字" value={name} onChange={e => setName(e.target.value)} />
-                    </label>
-                    <label>
-                        报名截止
-                        <button type="button" className="btn-subtle" onClick={() => setShowCalendar(true)}>
-                            {deadline ? new Date(deadline).toLocaleString("zh-CN", {
-                                month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"
-                            }) : "选择截止时间"}
-                        </button>
-                    </label>
-                    <div className="yanwu-create-actions">
-                        <button className="btn-subtle" aria-expanded={showMore} aria-controls="room-options" onClick={() => setShowMore(!showMore)}>
-                            {showMore ? "收起选项" : "更多选项"}
-                        </button>
-                        <button disabled={creating} onClick={create} className="btn-primary">{creating ? "创建中…" : "创建房间"}</button>
-                    </div>
-                    {showMore && (
-                        <div id="room-options" className="yanwu-room-options">
-                            <label>
-                                房间公告
-                                <textarea placeholder="公告（可选）" value={announcement} onChange={e => setAnnouncement(e.target.value)} rows={3} />
-                            </label>
-                            <label className="yanwu-check">
-                                <input type="checkbox" checked={isPublic} onChange={e => setIsPublic(e.target.checked)} />公开赛事
-                            </label>
-                        </div>
-                    )}
-                </div>
-            </details>
-            <CalendarModal open={showCalendar} onClose={() => setShowCalendar(false)} onSelect={setDeadline} title="设置报名截止时间" confirmLabel="使用此时间" />
-            {joinPreview && <JoinRoomPreviewModal preview={joinPreview} joining={joining} onClose={() => setJoinPreview(null)} onConfirm={confirmJoin} />}
-            {(error || resourceError) && <p className="feature-error" role="alert">{error || resourceError}</p>}
-            {loading ? <div className="skeleton" style={{ height: 180 }} /> : tournaments.length === 0 && publicTournaments.length === 0 ? (
-                <div className="feature-empty">
-                    <h2>暂无赛事</h2>
-                    <p>创建或加入一个赛事开始吧。</p>
-                </div>
-            ) : (
-                <>
-                    {tournaments.length > 0 && renderRooms(tournaments, "我的赛事", "tournaments")}
-                    {publicTournaments.length > 0 && renderRooms(publicTournaments, "公开赛事", "publicTournaments")}
-                </>
-            )}
+  }
+
+  function enterRoom(id: number) {
+    startTransition(() => router.push(prefix + "/tournaments/" + id));
+  }
+
+  function createRoom() {
+    void perform("create", async () => {
+      const draft = normalizeTournamentDraft({ name, deadline: deadline || undefined, isPublic, announcement });
+      if (!draft.name || !draft.deadline) throw new Error("请填写赛事名称和截止时间");
+      const { ok, data } = await createTournament({
+        name: draft.name, deadline: draft.deadline.toISOString(), isPublic, announcement: draft.announcement ?? undefined,
+      });
+      if (!ok) throw new Error(data.error || "创建失败，请重试");
+      enterRoom(data.tournament.id);
+    });
+  }
+
+  function previewRoom(code: string) {
+    void perform("preview", async () => {
+      const trimmed = code.trim();
+      if (!ROOM_CODE_PATTERN.test(trimmed)) throw new Error("请输入 6 位房间号");
+      setPendingCode(trimmed);
+      const { ok, data } = await joinTournamentByCode(trimmed);
+      if (!ok) throw new Error(data.error || "查询房间失败，请重试");
+      setJoinPreview(data);
+    });
+  }
+
+  function confirmJoin() {
+    if (!joinPreview || (!joinPreview.existing && !joinPreview.canJoin)) return;
+    void perform("join", async () => {
+      const { room, existing } = joinPreview;
+      if (!existing) {
+        const { ok, data } = await joinTournament(room.id);
+        if (!ok) throw new Error(data.error || "加入失败，请重试");
+      }
+      enterRoom(room.id);
+    });
+  }
+
+  const closePreview = useCallback(() => setJoinPreview(null), []);
+  const closeCalendar = useCallback(() => setShowCalendar(false), []);
+
+  return <div className={shell}>
+    <div className="lobby-front"><LobbyBanner />
+    <form id="join-room" className="lobby-join" aria-label="按房间号加入" onSubmit={event => { event.preventDefault(); previewRoom(joinCode); }}>
+      <label htmlFor="lobby-code"><ArenaIcon name="users" />房间号加入</label>
+      <div className="lobby-join-controls">
+        <RoomCodeInput ref={roomCodeInput} id="lobby-code" value={joinCode} aria-label="6 位房间号" placeholder="6 位房间号"
+          aria-invalid={failure?.operation === "preview"} aria-describedby={failure?.operation === "preview" ? "lobby-join-error" : undefined}
+          onValueChange={value => { setJoinCode(value); setFailure(current => current?.operation === "preview" ? null : current); }}
+          onPasteError={() => setFailure({ operation: "preview", message: "请粘贴一个完整的 6 位房间号或组队邀请" })} />
+        <button type="submit" className="btn-primary" disabled={busy}>加入</button>
+      </div>
+      <button type="button" className="btn-ghost lobby-create-toggle" disabled={busy}
+        aria-expanded={showCreate} aria-controls="create-room" onClick={() => setShowCreate(!showCreate)}>
+        <ArenaIcon name="plus" />{showCreate ? "收起创建" : "创建房间"}
+      </button>
+    </form></div>
+    {failure && failure.operation !== "create" && <p id="lobby-join-error" role="alert" className="lobby-error">{failure.message}</p>}
+
+    {showCreate && <form id="create-room" className="lobby-create" aria-labelledby="lobby-create-title" onSubmit={event => { event.preventDefault(); createRoom(); }}>
+      <h2 id="lobby-create-title">创建房间</h2>
+      <div className="lobby-create-fields">
+        <div className="lobby-field">
+          <label htmlFor="lobby-name">赛事名称</label>
+          <input id="lobby-name" ref={nameInput} type="text" placeholder="输入赛事名称" value={name}
+            maxLength={TOURNAMENT_NAME_MAX_LENGTH} onChange={event => setName(event.target.value)} />
         </div>
-    );
+        <div className="lobby-field">
+          <span>报名截止</span>
+          <button id="lobby-deadline" type="button" className="btn-ghost lobby-deadline" aria-haspopup="dialog" onClick={() => setShowCalendar(true)}>
+            <ArenaIcon name="clock" />{deadline ? new Date(deadline).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "截止时间"}
+          </button>
+        </div>
+      </div>
+      {showMore && <div id="lobby-create-options" className="lobby-create-options">
+        <div className="lobby-field">
+          <label htmlFor="lobby-announcement">房间公告</label>
+          <textarea id="lobby-announcement" rows={3} maxLength={TOURNAMENT_ANNOUNCEMENT_MAX_LENGTH} placeholder="给队友留句话（可选）"
+            value={announcement} onChange={event => setAnnouncement(event.target.value)} />
+        </div>
+        <label className="lobby-visibility"><input type="checkbox" checked={isPublic} onChange={event => setIsPublic(event.target.checked)} />公开赛事</label>
+      </div>}
+      {failure?.operation === "create" && <p role="alert" className="lobby-error">{failure.message}</p>}
+      <div className="lobby-create-actions">
+        <button type="button" className="btn-subtle" aria-expanded={showMore} aria-controls="lobby-create-options" onClick={() => setShowMore(!showMore)}>{showMore ? "收起" : "更多"}</button>
+        <button type="submit" className="btn-primary" disabled={busy}>{operation === "create" ? "创建中…" : "创建"}</button>
+      </div>
+    </form>}
+
+    {showCalendar && <CalendarModal open={showCalendar} onClose={closeCalendar} onSelect={setDeadline} initialValue={deadline}
+      title="设置报名截止时间" confirmLabel="使用此时间" />}
+    {joinPreview && <JoinRoomPreviewModal preview={joinPreview} joining={operation === "join" || navigating} onClose={closePreview} onConfirm={confirmJoin} />}
+
+    {(resourceError || refreshError) && <div className="lobby-error" role="alert">{resourceError || refreshError} <button type="button" className="btn-subtle" disabled={loading} onClick={retry}>重试</button></div>}
+    {loading && !rooms && <p className="lobby-loading" role="status">正在加载房间…</p>}
+    {rooms && <TournamentLobbyRooms key={leaseId + ":" + resource.version} initial={rooms} prefix={prefix} userId={userId}
+      previewCode={previewRoom} pendingCode={pendingCode} busy={busy} />}
+  </div>;
 }

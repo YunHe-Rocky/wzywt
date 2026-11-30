@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import {
   isMatchRoleType,
   isMatchSide,
-  MATCH_SCREENSHOT_TYPES,
+  matchConfirmationBlocker,
   MATCH_STAT_FIELDS,
   type MatchStatField,
 } from "@/features/matches/model";
@@ -11,7 +11,6 @@ import { prisma } from "@/lib/db";
 import { PermissionError } from "@/lib/permissions";
 import { ServiceError } from "@/lib/service-error";
 import { requireMatchManager, requireMatchViewer } from "./access";
-import { serializable } from "@/lib/serializable";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -155,10 +154,22 @@ export async function confirmMatchPlayers(tournamentId: number, matchId: number,
   if (heroNames.size !== heroIds.length) throw new ServiceError("VALIDATION_ERROR", "存在无效英雄 ID");
 
   await prisma.$transaction(async (tx) => {
-    const fresh = await tx.internalMatch.findUnique({ where: { id: matchId }, select: { status: true, updatedAt: true } });
+    const fresh = await tx.internalMatch.findUnique({
+      where: { id: matchId },
+      select: {
+        status: true, updatedAt: true, evidenceRevision: true, consistencyStatus: true,
+        screenshots: { select: { type: true } },
+        recognitions: {
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1,
+          select: { status: true, evidenceRevision: true },
+        },
+      },
+    });
     if (!fresh || fresh.status === "SUBMITTED" || fresh.updatedAt.getTime() !== expectedMatchUpdatedAt.getTime()) {
       throw new ServiceError("CONFLICT", "比赛数据已变化，请刷新后重试");
     }
+    const blocker = matchConfirmationBlocker({ ...fresh, recognition: fresh.recognitions[0] ?? null });
+    if (blocker) throw new ServiceError("BUSINESS_VALIDATION_FAILED", blocker);
     const confirmedAt = new Date();
     for (const player of confirmedPlayers) {
       await tx.matchPlayer.update({
@@ -181,7 +192,7 @@ export async function confirmMatchPlayers(tournamentId: number, matchId: number,
         update: { ...player.stats, confirmedAt, confirmedById: actor.userId },
       });
     }
-    await tx.internalMatch.update({ where: { id: matchId }, data: { status: "CONFIRMED" } });
+    await tx.internalMatch.update({ where: { id: matchId }, data: { status: "CONFIRMED", recordRevision: { increment: 1 } } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   return { ok: true, status: "CONFIRMED" };
 }
@@ -189,6 +200,7 @@ export async function confirmMatchPlayers(tournamentId: number, matchId: number,
 export async function submitMatch(tournamentId: number, matchId: number, input: unknown) {
   const actor = await requireMatchManager(tournamentId, matchId);
   if (!isRecord(input) || !isMatchSide(input.winnerSide)) throw new ServiceError("VALIDATION_ERROR", "胜方无效");
+  const expectedMatchRevision = parseInteger(input.expectedMatchRevision, "比赛修订号", Number.MAX_SAFE_INTEGER);
   const winnerSide = input.winnerSide;
   const redTotalKills = parseInteger(input.redTotalKills, "红方总击杀", 65_535);
   const blueTotalKills = parseInteger(input.blueTotalKills, "蓝方总击杀", 65_535);
@@ -199,17 +211,19 @@ export async function submitMatch(tournamentId: number, matchId: number, input: 
         where: { id: matchId, tournamentId },
         include: {
           screenshots: { select: { type: true } },
-          recognitions: { where: { status: "COMPLETED" }, select: { id: true }, take: 1 },
+          recognitions: {
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1,
+            select: { status: true, evidenceRevision: true },
+          },
           players: { include: { stats: true } },
         },
       });
       if (!match) throw new ServiceError("NOT_FOUND", "比赛不存在");
       if (match.status === "SUBMITTED") throw new ServiceError("CONFLICT", "比赛战绩已经正式提交");
       if (match.status !== "CONFIRMED") throw new ServiceError("BUSINESS_VALIDATION_FAILED", "必须先完成十名玩家与数据确认");
-      const screenshotTypes = new Set(match.screenshots.map(({ type }) => type));
-      if (MATCH_SCREENSHOT_TYPES.some((type) => !screenshotTypes.has(type))) throw new ServiceError("BUSINESS_VALIDATION_FAILED", "六类原始截图不完整");
-      if (match.recognitions.length === 0) throw new ServiceError("BUSINESS_VALIDATION_FAILED", "尚无已完成的识别记录");
-      if (match.consistencyStatus === "FAIL" || match.consistencyStatus === "PENDING") throw new ServiceError("BUSINESS_VALIDATION_FAILED", "同场一致性校验未通过");
+      if (match.recordRevision !== expectedMatchRevision) throw new ServiceError("CONFLICT", "复核结果已更新，请刷新并核对后再提交");
+      const blocker = matchConfirmationBlocker({ ...match, recognition: match.recognitions[0] ?? null });
+      if (blocker) throw new ServiceError("BUSINESS_VALIDATION_FAILED", blocker);
       const red = match.players.filter(({ side }) => side === "red");
       const blue = match.players.filter(({ side }) => side === "blue");
       if (match.players.length !== 10 || red.length !== 5 || blue.length !== 5) throw new ServiceError("BUSINESS_VALIDATION_FAILED", "必须是红蓝各 5 人");
@@ -224,7 +238,7 @@ export async function submitMatch(tournamentId: number, matchId: number, input: 
         throw new ServiceError("BUSINESS_VALIDATION_FAILED", "双方总击杀与十名玩家 K 数据不一致", { sumRedKills, sumBlueKills });
       }
       const updated = await tx.internalMatch.updateMany({
-        where: { id: matchId, status: "CONFIRMED" },
+        where: { id: matchId, status: "CONFIRMED", recordRevision: expectedMatchRevision },
         data: { status: "SUBMITTED", winnerSide, redTotalKills, blueTotalKills, playedAt, submittedAt: new Date(), submittedById: actor.userId },
       });
       if (updated.count !== 1) throw new ServiceError("CONFLICT", "比赛数据已变化，请刷新后重试");
@@ -278,8 +292,7 @@ export async function createMatchDispute(tournamentId: number, matchId: number, 
   if (match.status !== "SUBMITTED") throw new ServiceError("BUSINESS_VALIDATION_FAILED", "只能对正式比赛档案提出异议");
   if (matchPlayerId && match.players.length !== 1) throw new ServiceError("VALIDATION_ERROR", "玩家记录不属于该比赛");
   if (matchPlayerId && !user.matchAccess.canManage && match.players[0].side !== user.matchAccess.ownSide) throw new PermissionError();
-  return serializable(async tx => {
-  const recentCount = await tx.matchDispute.count({
+  const recentCount = await prisma.matchDispute.count({
     where: { createdById: user.userId, createdAt: { gte: new Date(Date.now() - 60 * 60 * 1000) } },
   });
   if (recentCount >= 5) throw new ServiceError("TOO_MANY_REQUESTS", "异议提交过于频繁，请稍后再试");
@@ -287,10 +300,9 @@ export async function createMatchDispute(tournamentId: number, matchId: number, 
   const current = player && field
     ? (field in (player.stats ?? {}) ? (player.stats as unknown as Record<string, unknown>)[field] : (player as unknown as Record<string, unknown>)[field])
     : null;
-  return tx.matchDispute.create({
+  return prisma.matchDispute.create({
     data: { matchId, matchPlayerId, field, currentValue: jsonColumnValue(current), message, createdById: user.userId },
     select: { id: true, status: true, createdAt: true },
-  });
   });
 }
 

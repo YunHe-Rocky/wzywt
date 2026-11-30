@@ -7,8 +7,11 @@ export async function register() {
 }
 
 export async function onRequestError(error: unknown, request: { path: string; method: string; headers: Record<string, string | string[] | undefined> }) {
-  if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  const { runtimeLog } = await import("@/lib/runtime-log");
-  runtimeLog("request.failed", { error, path: request.path.split("?")[0], method: request.method,
-    requestId: request.headers["x-request-id"] }, "error");
+  // Keep Node imports inside the runtime branch so the Edge development
+  // compiler can omit them without following node:crypto / AsyncLocalStorage.
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { runtimeLog } = await import("@/lib/runtime-log");
+    runtimeLog("request.failed", { error, path: request.path.split("?")[0], method: request.method,
+      requestId: request.headers["x-request-id"] }, "error");
+  }
 }

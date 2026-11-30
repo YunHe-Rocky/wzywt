@@ -1,4 +1,3 @@
-import { apiErrorResponse } from "@/lib/api-errors";
 import { withRequestCapacity } from "@/lib/request-capacity";
 export const dynamic = "force-dynamic";
 
@@ -7,6 +6,7 @@ import { prisma } from "@/lib/db";
 import { authenticate } from "@/lib/auth";
 import {
   canViewTournamentMemberIdentity,
+  effectiveTournamentStatus,
   normalizeTournamentDraft,
   parsePositiveInteger,
   TournamentValidationError,
@@ -64,6 +64,7 @@ async function handleGET(req: NextRequest, props: { params: Promise<{ id: string
     return NextResponse.json({ error: "你不在该赛事中" }, { status: 403 });
   }
 
+  const status = effectiveTournamentStatus(tournament.status, tournament.splitResult !== null);
   if (!isPlayer) {
     return NextResponse.json({
       tournament: {
@@ -71,7 +72,7 @@ async function handleGET(req: NextRequest, props: { params: Promise<{ id: string
         name: tournament.name,
         code: tournament.code,
         deadline: tournament.deadline,
-        status: tournament.status,
+        status,
         isPublic: tournament.isPublic,
         announcement: tournament.announcement,
         splitResult: null,
@@ -89,6 +90,7 @@ async function handleGET(req: NextRequest, props: { params: Promise<{ id: string
   return NextResponse.json({
     tournament: {
       ...tournament,
+      status,
       playerCount: tournament._count.players,
     },
     splitResult: tournament.splitResult,
@@ -114,9 +116,7 @@ async function handleDELETE(req: NextRequest, props: { params: Promise<{ id: str
     if (!admin) return NextResponse.json({ error: "无权限" }, { status: 403 });
   }
 
-  if (await prisma.internalMatch.count({ where: { tournamentId } })) return NextResponse.json({ error: "该房间已有比赛档案，须保留历史，不能删除", code: "ROOM_HAS_HISTORY" }, { status: 409 });
-  try { await prisma.tournament.delete({ where: { id: tournamentId } }); }
-  catch (error) { return apiErrorResponse(error, { request: req, useCase: "tournaments.delete" }); }
+  await prisma.tournament.delete({ where: { id: tournamentId } });
   return NextResponse.json({ ok: true });
 }
 

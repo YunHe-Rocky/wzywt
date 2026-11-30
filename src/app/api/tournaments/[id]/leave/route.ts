@@ -1,15 +1,27 @@
-import { NextRequest, NextResponse } from "next/server";
 import { withRequestCapacity } from "@/lib/request-capacity";
-import { requireAuth } from "@/lib/auth";
-import { parseRouteId } from "@/lib/request-validation";
-import { apiErrorResponse } from "@/lib/api-errors";
-import { leaveTournament } from "@/features/tournaments/server/leave";
 export const dynamic = "force-dynamic";
-export const POST = withRequestCapacity(async (req: NextRequest, props: { params: Promise<{ id: string }> }) => {
+
+import { NextRequest, NextResponse } from "next/server";
+import { apiErrorResponse } from "@/lib/api-errors";
+import { authenticate } from "@/lib/auth";
+import { tryParseRouteId } from "@/lib/request-validation";
+import { leaveTournament } from "@/features/tournaments/server/management";
+
+async function handlePOST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
+  const auth = await authenticate();
+  if (!auth.ok) return NextResponse.json({ error: auth.code === "BANNED" ? "账号已被封禁" : "请先登录" }, { status: auth.code === "BANNED" ? 403 : 401 });
+  const { userId } = auth.user;
+  if (!userId) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+
+  const tournamentId = tryParseRouteId(params.id, "赛事 ID");
+  if (tournamentId instanceof NextResponse) return tournamentId;
   try {
-    const user = await requireAuth();
-    const id = parseRouteId((await props.params).id, "赛事 ID");
-    await leaveTournament(id, user.userId);
+    await leaveTournament(tournamentId, userId);
     return NextResponse.json({ ok: true });
-  } catch (error) { return apiErrorResponse(error, { request: req, useCase: "tournaments.leave" }); }
-});
+  } catch (error) {
+    return apiErrorResponse(error, { request: req, useCase: "tournaments.leave" });
+  }
+}
+
+export const POST = withRequestCapacity(handlePOST);

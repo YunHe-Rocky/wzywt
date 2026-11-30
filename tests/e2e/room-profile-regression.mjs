@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
-import { auditWidths, assertViewportBounds } from './viewport-bounds.mjs';
+import { auditWidths, assertViewportBounds } from '../support/viewport-bounds.mjs';
 
 const base = process.env.E2E_BASE_URL || "http://localhost:8001";
 const browser = await chromium.launch({ headless: true, executablePath: process.env.E2E_BROWSER_PATH || undefined });
@@ -63,7 +63,7 @@ try {
     const page = await context.newPage();
     const errors = []; page.on("pageerror", e => errors.push(e.message));
     await page.goto(`${base}${prefix}/tournaments/101`);
-    await page.getByRole("button", { name: "复制房间号 628319", exact: true }).click();
+    await page.getByTitle("点击复制房间号").click();
     await page.waitForFunction(() => window.__copied === "628319");
     await page.getByRole("button", { name: "确认加入", exact: true }).click();
     const avatar = page.getByRole("img", { name: "test7的头像", exact: true });

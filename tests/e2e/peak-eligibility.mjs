@@ -1,7 +1,10 @@
 import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
+import { mkdirSync } from "node:fs";
 
-const screenshot = fileURLToPath(new URL("./peak-eligibility-mobile.png", import.meta.url));
+const output = new URL("../../.cache/test-results/", import.meta.url);
+mkdirSync(output, { recursive: true });
+const screenshot = fileURLToPath(new URL("peak-eligibility-mobile.png", output));
 const testUsername = process.env.E2E_USERNAME;
 const testPassword = process.env.E2E_PASSWORD;
 if (!testUsername || !testPassword) throw new Error("E2E_USERNAME and E2E_PASSWORD are required");

@@ -18,7 +18,7 @@ function createScheduler(): ResourceScheduler {
     maxAgeMs: 60_000,
     idleTtlMs: 30_000,
     async loader() {
-      const data = await listPublishedAnnouncements(true, 1, 10);
+      const data = await listPublishedAnnouncements(true);
       return { data, version: versionOf(data) };
     },
   });
@@ -95,7 +95,7 @@ function createScheduler(): ResourceScheduler {
   scheduler.registerPage({
     name: "tournaments",
     requiresAuth: true,
-    resources: [{ name: "tournaments.lobby", mode: "immediate" }],
+    resources: [{ name: "tournaments.lobby", mode: "immediate", refreshOnAcquire: true }],
   });
   scheduler.registerPage({
     name: "heroes",

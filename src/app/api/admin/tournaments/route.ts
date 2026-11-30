@@ -1,4 +1,3 @@
-import { tryParseRouteId } from "@/lib/request-validation";
 import { withRequestCapacity } from "@/lib/request-capacity";
 export const dynamic = "force-dynamic";
 
@@ -12,9 +11,7 @@ async function handleGET(req: NextRequest) {
   if (!userId) return NextResponse.json({ error: "无权限" }, { status: 403 });
 
   const { searchParams } = new URL(req.url);
-  const page = tryParseRouteId(searchParams.get("page") || "1", "页码");
-  if (page instanceof NextResponse) return page;
-  if (page > 10000) return NextResponse.json({ error: "页码不能超过 10000" }, { status: 400 });
+  const page = parseInt(searchParams.get("page") || "1");
   const pageSize = 20;
 
   const [tournaments, total] = await Promise.all([

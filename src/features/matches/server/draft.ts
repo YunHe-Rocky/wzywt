@@ -159,7 +159,7 @@ export async function getMatchDetail(tournamentId: number, matchId: number) {
         },
       },
       screenshots: { orderBy: { type: "asc" }, select: { id: true, type: true, originalFilename: true, mimeType: true, size: true, sha256: true, revision: true, recognitionStatus: true, createdAt: true } },
-      recognitions: { orderBy: { createdAt: "desc" }, take: 1, select: { id: true, status: true, engine: true, evidenceRevision: true, normalizedResult: true, warnings: true, errorCode: true, attemptCount: true, availableAt: true, heartbeatAt: true, createdAt: true, finishedAt: true } },
+      recognitions: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1, select: { id: true, status: true, engine: true, evidenceRevision: true, normalizedResult: true, warnings: true, errorCode: true, attemptCount: true, availableAt: true, heartbeatAt: true, createdAt: true, finishedAt: true } },
       disputes: { where: { createdById: user.userId }, orderBy: { createdAt: "desc" }, take: 20 },
     },
   });
@@ -264,7 +264,6 @@ export async function uploadMatchScreenshot(
   const storage = getMediaStorage();
   const reservation = await reserveMediaUpload(actorUserId, "match-screenshot", media.data.byteLength);
   let stored: { key: string; size: number } | null = null;
-  let committed = false;
   try {
     stored = await storage.save({ namespace: "match-screenshots", extension: media.extension, data: media.data });
     const saved = stored;
@@ -332,25 +331,13 @@ export async function uploadMatchScreenshot(
       await consumeMediaReservation(tx, reservation.id, actorUserId, saved.key, saved.size);
       return { screenshot, previousStorageKey: previous?.storageKey ?? null };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-    committed = true;
     if (result.previousStorageKey && result.previousStorageKey !== saved.key) {
-      try {
-        await deleteOrQueueMedia(storage, result.previousStorageKey, "screenshot-replaced");
-      } catch {
-        // The replacement is already authoritative. Retain both files if even
-        // cleanup queueing fails, and report the orphan without failing upload.
-        console.error("[match-screenshot] Previous file cleanup failed", { matchId, type });
-      }
+      await deleteOrQueueMedia(storage, result.previousStorageKey, "screenshot-replaced");
     }
     return result.screenshot;
   } catch (error) {
-    if (!committed) {
-      await releaseMediaReservation(reservation.id, actorUserId).catch(() => undefined);
-      if (stored) {
-        try { await deleteOrQueueMedia(storage, stored.key, "screenshot-database-failure"); }
-        catch { console.error("[match-screenshot] Uncommitted file cleanup failed", { matchId, type }); }
-      }
-    }
+    await releaseMediaReservation(reservation.id, actorUserId).catch(() => undefined);
+    if (stored) await deleteOrQueueMedia(storage, stored.key, "screenshot-database-failure");
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
       throw new ServiceError("CONFLICT", "并发截图上传冲突，请刷新后重试");
     }

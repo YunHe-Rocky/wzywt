@@ -11,6 +11,21 @@ export const MATCH_SCREENSHOT_TYPES = [
 ] as const;
 export type MatchScreenshotType = (typeof MATCH_SCREENSHOT_TYPES)[number];
 
+export function matchConfirmationBlocker(match: {
+  screenshots: readonly { type: string }[];
+  evidenceRevision: number;
+  recognition: { status: string; evidenceRevision: number } | null;
+  consistencyStatus: string;
+}): string | null {
+  const types = new Set(match.screenshots.map(({ type }) => type));
+  if (MATCH_SCREENSHOT_TYPES.some((type) => !types.has(type))) return "请先上传完整的六类原始截图，再保存复核结果";
+  if (match.recognition?.status !== "COMPLETED" || match.recognition.evidenceRevision !== match.evidenceRevision) {
+    return "请先完成当前截图的识别，再保存复核结果";
+  }
+  if (!["PASS", "WARNING"].includes(match.consistencyStatus)) return "请核对并替换截图，重新识别后再保存复核结果";
+  return null;
+}
+
 export const MATCH_ROLE_TYPES = ["top", "jungle", "mid", "adc", "support"] as const;
 export type MatchRoleType = (typeof MATCH_ROLE_TYPES)[number];
 

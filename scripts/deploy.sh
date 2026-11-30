@@ -8,11 +8,10 @@ SCRIPT_SOURCE_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 # OCR has its own process manager and never enters website release activation.
 if [[ "${1:-}" == "--ocr" ]]; then
   shift
-  exec bash "$SCRIPT_DIR/deploy-ocr.sh" "$@"
+  exec bash "$SCRIPT_DIR/deployment/deploy-ocr.sh" "$@"
 fi
 CHECK_ONLY=0
-CLEANUP_ONLY=0
-CLEANUP_APPLY=0
+PREPARE_HERO_STORAGE=0
 CLI_ENV_FILE=""
 
 TEMP_FILES=()
@@ -24,10 +23,6 @@ DEPLOY_LOG_DIR=""
 DEPLOY_SUCCEEDED=0
 PRESERVE_FAILED_RELEASE=0
 ACTIVATION_DIAGNOSTICS_COLLECTED=0
-MIGRATION_STARTED=0
-WRITERS_STOPPED=0
-AUTO_ROLLBACK_SAFE=0
-PREVIOUS_RUNNING_NAMES=()
 
 log() { printf '[deploy] %s\n' "$*"; }
 fail() { printf '[deploy] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -80,16 +75,14 @@ check_source_clean() {
 
 usage() {
   cat <<'USAGE'
-Usage: bash scripts/deploy.sh [--check] [--env-file PATH]
-       bash scripts/deploy.sh --cleanup [--apply] [--env-file PATH]
+Usage: bash scripts/deploy.sh [--check|--prepare-hero-storage] [--env-file PATH]
        bash scripts/deploy.sh --ocr [--start|--check|--serve|--status|--logs]
 
   --check          Resolve and validate project paths, commands, PM2 ownership,
                    and configured system services without deploying a release.
+  --prepare-hero-storage  Migrate existing hero caches after this project's Web and Cron have been stopped; no process state is changed.
   --env-file PATH  Use this project environment file instead of auto-discovery.
-  --cleanup        Preview project release/backup/log cleanup without deploying.
-  --apply          Apply --cleanup under the same deployment lock; never deletes business files.
-  --ocr           Run the independent OCR test service launcher (see docs/operations/ocr.md).
+  --ocr           Run the independent OCR test service launcher (see docs/运维/截图辅助识别.md).
 USAGE
 }
 
@@ -100,17 +93,7 @@ path_within() {
 
 cleanup_on_exit() {
   local exit_code=$?
-  local file app_name current_target=""
-  if [[ "$DEPLOY_SUCCEEDED" != "1" && "$PRESERVE_FAILED_RELEASE" == "1" && -n "$RELEASE_DIR" && -d "$RELEASE_DIR" ]]; then
-    printf '{"status":"failed","migrationStarted":%s}\n' "$MIGRATION_STARTED" >"$RELEASE_DIR/.deploy-failed.json" || true
-  fi
-  if [[ "$DEPLOY_SUCCEEDED" != "1" && "$WRITERS_STOPPED" == "1" && "$MIGRATION_STARTED" == "0" && "${#PREVIOUS_RUNNING_NAMES[@]}" -gt 0 ]]; then
-    for app_name in "${PREVIOUS_RUNNING_NAMES[@]}"; do
-      if ! "$PM2_BIN" restart "$app_name" >/dev/null 2>&1; then
-        printf '[deploy] ERROR: could not restore previously running app %s; inspect PM2_HOME=%s\n' "$app_name" "$PM2_HOME" >&2
-      fi
-    done
-  fi
+  local file current_target=""
   for file in "${TEMP_FILES[@]:-}"; do
     [[ -n "$file" ]] && rm -f -- "$file" 2>/dev/null || true
   done
@@ -138,12 +121,8 @@ while (($#)); do
       CHECK_ONLY=1
       shift
       ;;
-    --cleanup)
-      CLEANUP_ONLY=1
-      shift
-      ;;
-    --apply)
-      CLEANUP_APPLY=1
+    --prepare-hero-storage)
+      PREPARE_HERO_STORAGE=1
       shift
       ;;
     --env-file)
@@ -160,8 +139,7 @@ while (($#)); do
       ;;
   esac
 done
-[[ "$CLEANUP_APPLY" == "0" || ( "$CLEANUP_ONLY" == "1" && "$CHECK_ONLY" == "0" ) ]] \
-  || fail "--apply requires --cleanup and cannot be combined with --check"
+[[ "$CHECK_ONLY" != "1" || "$PREPARE_HERO_STORAGE" != "1" ]] || fail "choose --check or --prepare-hero-storage"
 
 resolve_command() {
   local label="$1" explicit="$2"
@@ -257,7 +235,7 @@ fail_backup_path() {
   printf '[deploy] ERROR: DEPLOY_DB_BACKUP_DIR=%s: %s (user=%s)\n' "$BACKUP_DIR" "$reason" "$ACTUAL_RUN_USER" >&2
   printf '[deploy] ERROR: Read-only path inspection: %s\n' "$diagnostic" >&2
   printf '[deploy] ERROR: Use a dedicated backup directory writable/searchable by the deployment user; check every parent directory for search permission.\n' >&2
-  fail "Ask an administrator to fix only the verified backup destination. No backup path was changed, no permission was modified, and backup must not be skipped. See docs/operations/deploy-advanced.md"
+  fail "Ask an administrator to fix only the verified backup destination. No backup path was changed, no permission was modified, and backup must not be skipped. See docs/运维/宿主准备与高级部署.md"
 }
 
 check_runtime_permissions() {
@@ -336,7 +314,7 @@ ENV_FILE="$($REALPATH_BIN -e -- "$ENV_FILE")"
 
 CONFIG_FILE=""
 new_temp_file CONFIG_FILE
-if ! "$NODE_BIN" "$SCRIPT_DIR/deploy-env.mjs" "$ENV_FILE" >"$CONFIG_FILE"; then
+if ! "$NODE_BIN" "$SCRIPT_DIR/deployment/deploy-env.mjs" "$ENV_FILE" >"$CONFIG_FILE"; then
   fail "could not parse deployment settings from $ENV_FILE"
 fi
 while IFS= read -r -d '' key; do
@@ -490,13 +468,6 @@ RELEASE_RETENTION="${DEPLOY_RELEASE_RETENTION:-5}"
   && ((RELEASE_RETENTION >= 2 && RELEASE_RETENTION <= 50)) \
   || fail "DEPLOY_RELEASE_RETENTION must be an integer between 2 and 50"
 
-cleanup_project_artifacts() {
-  local apply="$1" retention="$2"
-  local -a cleanup_arguments=(native "$RELEASES_DIR" "$CURRENT_TARGET" "$BACKUP_DIR" "$PM2_HOME" "$PM2_WEB_NAME" "$PM2_CRON_NAME" "$retention" "$ENV_FILE" "$SHARED_DIR/cleanup-reports")
-  [[ "$apply" == "1" ]] && cleanup_arguments+=(--apply)
-  "$NODE_BIN" "$SCRIPT_DIR/deployment-cleanup.mjs" "${cleanup_arguments[@]}"
-}
-
 check_deploy_disk_space() {
   local parent available
   parent="$(nearest_existing_parent "$BASE_DIR")"
@@ -587,12 +558,12 @@ HOST_SNAPSHOT_NAME="$(date -u +%Y%m%d%H%M%S)-host-$$.json"
 RUNTIME_SNAPSHOT_NAME="$(date -u +%Y%m%d%H%M%S)-runtime-services-$$.json"
 inspect_host() {
   local host_status=0 runtime_status=0 persisted="" runtime_persisted=""
-  "$NODE_BIN" "$SCRIPT_DIR/inspect-deploy-host.mjs" \
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/inspect-deploy-host.mjs" \
     --snapshot "$HOST_SNAPSHOT_FILE" \
     --manifest "$HOST_MANIFEST" \
     --systemctl "$SYSTEMCTL_BIN" \
     "${HOST_CORE_ARGS[@]}" || host_status=$?
-  "$NODE_BIN" "$SCRIPT_DIR/inspect-runtime-services.mjs" \
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/inspect-runtime-services.mjs" \
     --env-file "$ENV_FILE" \
     --snapshot "$RUNTIME_SERVICE_SNAPSHOT_FILE" \
     --systemctl "$SYSTEMCTL_BIN" || runtime_status=$?
@@ -633,14 +604,15 @@ PM2_STATE_FILE=""
 new_temp_file PM2_STATE_FILE
 check_pm2_ownership() {
   "$PM2_BIN" jlist >"$PM2_STATE_FILE" || fail "could not read the global PM2 process list"
-  "$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" pm2-before \
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" pm2-before \
     "$BASE_DIR" "$CURRENT_TARGET" "$PM2_WEB_NAME" "$PM2_CRON_NAME" <"$PM2_STATE_FILE" \
     || fail "PM2 process ownership validation failed"
 }
 
 check_source_clean "preflight"
 log "preflight user=$ACTUAL_RUN_USER source=$SOURCE_DIR env=$ENV_FILE environment=$DEPLOY_ENVIRONMENT"
-"$NODE_BIN" "$SCRIPT_DIR/check-ocr-config.mjs" "$ENV_FILE" || fail "OCR configuration is invalid; website release was not deployed"
+"$NODE_BIN" "$SCRIPT_DIR/deployment/check-ocr-config.mjs" "$ENV_FILE" || fail "OCR configuration is invalid; website release was not deployed"
+"$NODE_BIN" "$SCRIPT_DIR/deployment/check-network-config.mjs" "$ENV_FILE" || fail "Network ingress configuration is invalid; website release was not deployed"
 check_runtime_permissions
 "$GIT_BIN" -C "$SOURCE_DIR" check-ref-format --branch "$BRANCH" >/dev/null \
   || fail "DEPLOY_BRANCH is not a valid branch name"
@@ -649,11 +621,16 @@ check_runtime_permissions
 
 resolve_current_target
 inspect_host
-PUBLIC_ORIGIN="$("$NODE_BIN" "$SCRIPT_DIR/public-entry-smoke.mjs" "$PUBLIC_ORIGIN" --validate-origin)" \
+PUBLIC_ORIGIN="$("$NODE_BIN" "$SCRIPT_DIR/deployment/public-entry-smoke.mjs" "$PUBLIC_ORIGIN" --validate-origin)" \
   || fail "PUBLIC_ORIGIN is invalid"
 export PUBLIC_ORIGIN
 log "environment=$DEPLOY_ENVIRONMENT origin=$PUBLIC_ORIGIN"
 check_pm2_ownership
+check_deploy_disk_space
+if [[ "$PREPARE_HERO_STORAGE" != "1" ]]; then
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/hero-storage.mjs" check "$BASE_DIR" "$CURRENT_TARGET" \
+    || fail "hero storage requires one-time preparation; stop only $PM2_WEB_NAME and $PM2_CRON_NAME, then run bash scripts/deploy.sh --prepare-hero-storage with the same configuration"
+fi
 
 log "project=$PROJECT_NAME package=$PACKAGE_NAME source=$SOURCE_DIR base=$BASE_DIR"
 log "run-user=$ACTUAL_RUN_USER group=$ACTUAL_RUN_GROUP env=$ENV_FILE ref=$TARGET_REF"
@@ -662,15 +639,7 @@ log "health=$HEALTH_URL host-manifest=$HOST_MANIFEST"
 log "mysqldump=$MYSQLDUMP_BIN database-backups=$BACKUP_DIR media=$MEDIA_STORAGE_DIR"
 
 if [[ "$CHECK_ONLY" == "1" ]]; then
-  cleanup_project_artifacts 0 "$RELEASE_RETENTION" || fail "project cleanup preview failed"
-  check_deploy_disk_space
   log "preflight check passed; no release was created or activated"
-  exit 0
-fi
-
-if [[ "$CLEANUP_ONLY" == "1" && "$CLEANUP_APPLY" == "0" ]]; then
-  cleanup_project_artifacts 0 "$RELEASE_RETENTION" || fail "project cleanup preview failed"
-  log "cleanup preview complete; use --cleanup --apply to reclaim the listed artifacts"
   exit 0
 fi
 
@@ -685,15 +654,14 @@ check_source_clean "deployment-lock recheck"
 resolve_current_target
 inspect_host
 check_pm2_ownership
-if [[ "$CLEANUP_ONLY" == "1" ]]; then
-  cleanup_project_artifacts 1 "$RELEASE_RETENTION" || fail "project cleanup failed; no release was built or activated"
-  log "project cleanup complete; no release was created or activated"
+check_deploy_disk_space
+if [[ "$PREPARE_HERO_STORAGE" == "1" ]]; then
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/hero-storage.mjs" prepare "$BASE_DIR" "$CURRENT_TARGET" "$PM2_WEB_NAME" "$PM2_CRON_NAME" <"$PM2_STATE_FILE" \
+    || fail "hero storage preparation failed; Web/Cron process states were not changed"
+  log "hero storage prepared; original directories retained, no build/database migration/process change performed"
   exit 0
 fi
-# Reclaim before the free-space gate and dependency/build work. Reserve one
-# retention slot for the new release while protecting current and rollback.
-cleanup_project_artifacts 1 "$((RELEASE_RETENTION - 1))" || fail "project cleanup failed; no new release was built or activated"
-check_deploy_disk_space
+"$NODE_BIN" "$SCRIPT_DIR/deployment/hero-storage.mjs" check "$BASE_DIR" "$CURRENT_TARGET"
 
 log "fetch $REMOTE/$BRANCH"
 "$GIT_BIN" -C "$SOURCE_DIR" fetch --prune "$REMOTE" "+refs/heads/$BRANCH:$TARGET_REF"
@@ -709,63 +677,26 @@ mkdir -- "$RELEASE_DIR"
 
 log "prepare release $RELEASE_ID from $TARGET_REF"
 "$GIT_BIN" -C "$SOURCE_DIR" archive --format=tar "$TARGET_REF" | "$TAR_BIN" -xf - -C "$RELEASE_DIR"
-[[ -f "$RELEASE_DIR/scripts/redis-doctor.mjs" ]] \
+[[ -f "$RELEASE_DIR/scripts/maintenance/redis-doctor.mjs" ]] \
   || fail "target $TARGET_REF ($TARGET_COMMIT) lacks the Redis deployment fix; merge the fix into the selected deployment branch first"
 [[ -f "$RELEASE_DIR/$PM2_CONFIG" ]] || fail "PM2 config is missing from release: $PM2_CONFIG"
 [[ ! -e "$RELEASE_DIR/.env" && ! -L "$RELEASE_DIR/.env" ]] || fail "release unexpectedly contains .env"
 ln -s -- "$ENV_FILE" "$RELEASE_DIR/.env"
+"$NODE_BIN" "$SCRIPT_DIR/deployment/hero-storage.mjs" link "$BASE_DIR" "$RELEASE_DIR"
 
 cd -- "$RELEASE_DIR"
 log "install locked dependencies"
 "$NPM_BIN" ci
 log "verify Redis authentication with the release environment before build"
-"$NODE_BIN" scripts/redis-doctor.mjs --env-file "$ENV_FILE"
+"$NODE_BIN" scripts/maintenance/redis-doctor.mjs --env-file "$ENV_FILE"
 "$NPX_BIN" --no-install prisma generate
 "$NPX_BIN" --no-install prisma validate
 
 log "build before touching the running service"
 "$NPM_BIN" run build
 
-# A native release now uses an explicit stop-write window. PM2 stop honors the
-# configured graceful timeout; watchdogs preserve intentionally stopped apps.
-# Installation/build can take minutes; never stop from the pre-build snapshot.
-log "refresh PM2 ownership before stopping project writers (home=$PM2_HOME)"
-check_pm2_ownership
-STOP_PLAN="$("$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" pm2-stop-plan \
-  "$BASE_DIR" "$CURRENT_TARGET" "$PM2_WEB_NAME" "$PM2_CRON_NAME" <"$PM2_STATE_FILE")" \
-  || fail "could not prepare the PM2 stop plan"
-PRESENT_PM2_NAMES=()
-PREVIOUS_RUNNING_NAMES=()
-while read -r action app_name; do
-  case "$action" in
-    stop) PRESENT_PM2_NAMES+=("$app_name") ;;
-    resume) PREVIOUS_RUNNING_NAMES+=("$app_name") ;;
-  esac
-done <<<"$STOP_PLAN"
-if (("${#PRESENT_PM2_NAMES[@]}" > 0)); then
-  log "stop existing project apps: ${PRESENT_PM2_NAMES[*]}"
-  # Arm recovery before PM2 can partially stop a multi-app request.
-  WRITERS_STOPPED=1
-  "$PM2_BIN" stop "${PRESENT_PM2_NAMES[@]}" \
-    || fail "could not stop project writers; backup and migration were not started (PM2_HOME=$PM2_HOME)"
-else
-  log "project apps are absent in PM2_HOME=$PM2_HOME; verify the web address is free before recovery"
-fi
-"$PM2_BIN" jlist >"$PM2_STATE_FILE" || fail "could not verify PM2 after stopping writers"
-"$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" pm2-quiescent \
-  "$BASE_DIR" "$CURRENT_TARGET" "$PM2_WEB_NAME" "$PM2_CRON_NAME" <"$PM2_STATE_FILE" \
-  || fail "project writers are not stopped; backup and migration were not started"
-"$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" port-free "$WEB_HOST" "$WEB_PORT" \
-  || fail "web listener is still occupied or unavailable; backup and migration were not started"
-if [[ "$CURRENT_TARGET" != "-" ]]; then
-  if diff -qr "$CURRENT_TARGET/prisma/migrations" "$RELEASE_DIR/prisma/migrations" >/dev/null 2>&1; then AUTO_ROLLBACK_SAFE=1; fi
-fi
-log "create a consistent SQL/media/avatar/hero backup set while writers are stopped"
-export MEDIA_STORAGE_DIR AVATAR_DIR
-APP_RELEASE_ID="$RELEASE_ID" DEPLOY_TAR_BIN="$TAR_BIN" "$NODE_BIN" scripts/native-release-backup.mjs "$BACKUP_DIR/$RELEASE_ID" "$CURRENT_TARGET"
-"$NODE_BIN" "$SCRIPT_DIR/deployment-cleanup.mjs" mark-backup "$BACKUP_DIR/$RELEASE_ID" pending "$RELEASE_ID"
-MIGRATION_STARTED=1
-PRESERVE_FAILED_RELEASE=1
+log "create database backup"
+"$NODE_BIN" scripts/maintenance/db-backup.mjs "$BACKUP_DIR"
 
 run_migrations() {
   "$NPX_BIN" --no-install prisma migrate deploy 2>&1 | tee "$MIGRATION_LOG"
@@ -823,7 +754,7 @@ reload_release() {
       --only "$PM2_WEB_NAME,$PM2_CRON_NAME" --update-env || return 1
 
   "$PM2_BIN" jlist >"$PM2_STATE_FILE" || return 1
-  "$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" pm2-after \
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" pm2-after \
     "$resolved_target" "$release_id" "$PM2_WEB_NAME" "$PM2_CRON_NAME" <"$PM2_STATE_FILE"
 }
 
@@ -838,7 +769,7 @@ wait_for_health() {
       --output "$HEALTH_RESPONSE_FILE" \
       --write-out '%{http_code}' "$HEALTH_URL" 2>"$HEALTH_CURL_ERROR_FILE")"; then
       if [[ "$http_status" =~ ^2[0-9][0-9]$ ]] \
-        && "$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" health "$expected_release" \
+        && "$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" health "$expected_release" \
           <"$HEALTH_RESPONSE_FILE" >/dev/null 2>&1; then
         log "release-aware health passed for $expected_release"
         return 0
@@ -850,7 +781,7 @@ wait_for_health() {
     if ((attempt == 1 || attempt == HEALTH_ATTEMPTS || attempt % 5 == 0)); then
       printf '[deploy] health attempt %s/%s http=%s ' "$attempt" "$HEALTH_ATTEMPTS" "$http_status" >&2
       if [[ -s "$HEALTH_RESPONSE_FILE" ]]; then
-        "$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" health-summary "$expected_release" \
+        "$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" health-summary "$expected_release" \
           <"$HEALTH_RESPONSE_FILE" >&2 || printf 'response=invalid-json\n' >&2
       elif [[ -s "$HEALTH_CURL_ERROR_FILE" ]]; then
         "$NODE_BIN" -e '
@@ -879,7 +810,7 @@ collect_activation_diagnostics() {
     cp -- "$HEALTH_RESPONSE_FILE" "$health_diagnostic" 2>/dev/null || true
     chmod 600 -- "$health_diagnostic" 2>/dev/null || true
     log "last health response saved to $health_diagnostic"
-    "$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" health-summary "$RELEASE_ID" \
+    "$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" health-summary "$RELEASE_ID" \
       <"$HEALTH_RESPONSE_FILE" 2>&1 || true
   fi
 
@@ -904,10 +835,6 @@ rollback_release() {
   log "activation failed: $reason"
   collect_activation_diagnostics
   if [[ "$PREVIOUS_TARGET" != "-" && -d "$PREVIOUS_TARGET" ]]; then
-    if [[ "$MIGRATION_STARTED" == "1" && "$AUTO_ROLLBACK_SAFE" != "1" ]]; then
-      "$PM2_BIN" stop "$PM2_WEB_NAME" "$PM2_CRON_NAME" >/dev/null 2>&1 || true
-      fail "migration set changed; automatic application rollback is disabled. Writers remain stopped. Preserve $BACKUP_DIR/$RELEASE_ID and inspect migration state before forward repair or isolated restore"
-    fi
     log "roll back current link and PM2 to $PREVIOUS_TARGET"
     if atomic_switch "$PREVIOUS_TARGET" \
       && reload_release "$CURRENT_LINK" \
@@ -921,8 +848,6 @@ rollback_release() {
     fail "release $RELEASE_ID failed and the previous release could not be fully restored: $reason"
   fi
 
-  # First-install cleanup does not start an older application or reverse SQL.
-  # Keep the failed release and backup, but remove its active link and PM2 apps.
   if [[ -L "$CURRENT_LINK" && "$(readlink -f -- "$CURRENT_LINK" 2>/dev/null || true)" == "$RELEASE_DIR" ]]; then
     rm -- "$CURRENT_LINK"
   fi
@@ -932,8 +857,47 @@ rollback_release() {
 }
 
 prune_old_releases() {
-  CURRENT_TARGET="$(readlink -f -- "$CURRENT_LINK" 2>/dev/null || true)"
-  cleanup_project_artifacts 1 "$RELEASE_RETENTION"
+  local releases_root current_target directory candidate_target name total excess removed=0 remaining
+  local -a release_directories=()
+
+  releases_root="$(readlink -f -- "$RELEASES_DIR" 2>/dev/null || true)"
+  [[ -n "$releases_root" && -d "$releases_root" ]] || return 1
+  current_target="$(readlink -f -- "$CURRENT_LINK" 2>/dev/null || true)"
+  [[ -n "$current_target" && -d "$current_target" ]] || return 1
+  [[ "${current_target%/*}" == "$releases_root" ]] || return 1
+
+  for directory in "$RELEASES_DIR"/*; do
+    [[ -d "$directory" && ! -L "$directory" ]] || continue
+    name="${directory##*/}"
+    [[ "$name" =~ ^[0-9]{14}-[0-9a-f]{7,40}-[0-9]+$ ]] || continue
+    candidate_target="$(readlink -f -- "$directory" 2>/dev/null || true)"
+    [[ -n "$candidate_target" && -d "$candidate_target" ]] || continue
+    [[ "${candidate_target%/*}" == "$releases_root" ]] || continue
+    release_directories+=("$candidate_target")
+  done
+  total="${#release_directories[@]}"
+  excess=$((total - RELEASE_RETENTION))
+  if ((excess <= 0)); then
+    log "release retention complete: kept=$total removed=0 limit=$RELEASE_RETENTION"
+    return 0
+  fi
+
+  for directory in "${release_directories[@]}"; do
+    ((excess > 0)) || break
+    [[ "$directory" != "$current_target" && "$directory" != "$PREVIOUS_TARGET" ]] || continue
+    [[ -d "$directory" && ! -L "$directory" ]] || return 1
+    candidate_target="$(readlink -f -- "$directory" 2>/dev/null || true)"
+    [[ "$candidate_target" == "$directory" && "${candidate_target%/*}" == "$releases_root" ]] || return 1
+    name="${directory##*/}"
+    [[ "$name" =~ ^[0-9]{14}-[0-9a-f]{7,40}-[0-9]+$ ]] || continue
+    rm -rf -- "$directory" || return 1
+    ((removed += 1))
+    ((excess -= 1))
+  done
+
+  ((excess == 0)) || return 1
+  remaining=$((total - removed))
+  log "release retention complete: kept=$remaining removed=$removed limit=$RELEASE_RETENTION"
 }
 
 PRESERVE_FAILED_RELEASE=1
@@ -942,12 +906,10 @@ atomic_switch "$RELEASE_DIR" || rollback_release "could not switch the current r
 log "activate the project through PM2"
 reload_release "$CURRENT_LINK" || rollback_release "PM2 start/reload or release ownership verification failed"
 wait_for_health "$RELEASE_ID" || rollback_release "release-aware health check did not pass"
-"$NODE_BIN" "$SCRIPT_DIR/public-entry-smoke.mjs" "$PUBLIC_ORIGIN" "$RELEASE_ID" \
+"$NODE_BIN" "$SCRIPT_DIR/deployment/public-entry-smoke.mjs" "$PUBLIC_ORIGIN" "$RELEASE_ID" \
   || rollback_release "public release and redirect smoke did not pass"
 "$PM2_BIN" save || rollback_release "PM2 state could not be saved for reboot recovery"
 
-"$NODE_BIN" "$SCRIPT_DIR/deployment-cleanup.mjs" mark-release "$RELEASE_DIR" "$PREVIOUS_TARGET"
-"$NODE_BIN" "$SCRIPT_DIR/deployment-cleanup.mjs" mark-backup "$BACKUP_DIR/$RELEASE_ID" success "$RELEASE_ID"
 DEPLOY_SUCCEEDED=1
 if ! prune_old_releases; then
   log "WARNING: release retention could not reach limit=$RELEASE_RETENTION; protected or unrecognized directories were left untouched"

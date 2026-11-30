@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { assertContainerStorage } from "../scripts/compose-storage.mjs";
+import { assertContainerStorage } from "../scripts/compose/compose-storage.mjs";
 
+// Avatar readiness is checked before anyone can upload; prepare its subdirectory
+// with the shared media volume on the very first start.
 const directories = ["/app/data/media", "/app/data/media/avatars", "/app/public/heroes/images", "/app/public/heroes/skins"];
 
 export async function initializeStorage({ managePermissions = process.env.STORAGE_MANAGE_PERMISSIONS ?? "1",

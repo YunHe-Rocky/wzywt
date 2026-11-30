@@ -36,6 +36,8 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`${base}${prefix}/tournaments/101/matches/201`);
     await page.getByRole("heading", { name: "比赛档案", exact: true }).waitFor();
+    assert.ok(await page.getByRole("button", { name: "保存复核结果" }).isDisabled(), "failed OCR must keep review open until another recognition completes");
+    await page.getByText("请先完成当前截图的识别，再保存复核结果", { exact: true }).waitFor();
     await page.locator("summary").filter({ hasText: "数据依据" }).click();
     await page.getByRole("alert").filter({ hasText: "单图预览版" }).waitFor();
     assert.equal(await page.getByText("OCR_UPGRADE_REQUIRED", { exact: true }).count(), 0);

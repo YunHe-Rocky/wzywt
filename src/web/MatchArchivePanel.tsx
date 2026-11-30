@@ -1,7 +1,5 @@
 "use client";
 
-import "@/web/styles/yanwu-workspaces.css";
-
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -72,8 +70,7 @@ export function MatchArchivePanel({ tournamentId, canManage, mode = "archive" }:
     <section className="match-archive" aria-labelledby="match-archive-title">
       <div className="feature-heading">
         <div>
-          <p className="feature-kicker">{mode === "tactics" ? "TEAM TACTICS" : "MATCH ARCHIVE"}</p>
-          <h3 id="match-archive-title">{mode === "tactics" ? "本队战术" : "永久比赛档案"} {mode === "archive" && <span className="badge badge-gold" style={{ fontSize: 12, verticalAlign: "middle" }}>BETA 测试</span>}</h3>
+          <h3 id="match-archive-title">{mode === "tactics" ? "本队战术" : "永久比赛档案"} {mode === "archive" && <span className="badge badge-gold" style={{ verticalAlign: "middle" }}>BETA 测试</span>}</h3>
           <p>{mode === "tactics" ? "只显示自己所在队伍；赛前独立标注，战绩提交后队内复盘。" : canManage ? "管理员可录入和审核双方数据，正式提交后成员才能查看本队档案。" : "比赛结束并正式提交后开放，仅展示本队比赛数据。"}</p>
         </div>
         {canManage && !loading && !loadError && matches.length === 0 && (
@@ -90,12 +87,12 @@ export function MatchArchivePanel({ tournamentId, canManage, mode = "archive" }:
         <div className="match-archive-list">
           {visibleMatches.map((match) => (
             <article className="match-archive-row" key={match.id}>
-              <div className={`match-side-mark match-side-mark--${match.ownSide || match.winnerSide || "pending"}`} aria-hidden="true" />
+              <div className="match-archive-date"><time dateTime={match.playedAt}><strong>{new Date(match.playedAt).getDate()}</strong><small>{new Date(match.playedAt).getMonth()+1} 月</small></time></div>
               <div className="match-archive-main">
                 <div className="feature-meta-row">
                   <strong>比赛 #{String(match.id).padStart(3, "0")}</strong>
                   <span className="feature-status">{mode === "tactics" ? `${match.ownSide === "red" ? "红队" : "蓝队"} · 我的队伍` : MATCH_STATUS_LABELS[match.status] || match.status}</span>
-                  <span>{new Date(match.playedAt).toLocaleString("zh-CN")}</span>
+                  <time dateTime={match.playedAt}>{new Date(match.playedAt).toLocaleString("zh-CN")}</time>
                 </div>
                 {mode === "archive" && <div className="match-scoreline">
                   <span>红方 {match.redTotalKills ?? "—"}</span><b>:</b><span>{match.blueTotalKills ?? "—"} 蓝方</span>

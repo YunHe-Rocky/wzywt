@@ -1,10 +1,12 @@
 # 王者演武堂
 
+[项目目录导读](导读.md) · [文档总导读](docs/导读.md) · [当前计划](docs/计划/当前计划总览.md) · [建议暂存区 tmp](docs/tmp/导读.md)
+
 王者荣耀 5v5 朋友局与内战管理平台。把赛事报名、分路偏好、确定性分队、比赛档案和赛后交流放在同一个站点，支持电脑与手机访问，以及本地、局域网和云服务器部署。
 
 [![CI](https://github.com/YunHe-Rocky/wzywt/actions/workflows/ci.yml/badge.svg)](https://github.com/YunHe-Rocky/wzywt/actions/workflows/ci.yml)
 
-[部署手册](docs/operations/docker.md) · [产品规则](docs/product/product-rules.md) · [维护指南](docs/operations/maintenance.md) · [更新日志](CHANGELOG.md)
+[部署手册](docs/运维/容器部署.md) · [产品规则](docs/产品/房间比赛与分队规则.md) · [维护指南](docs/运维/维护指南.md) · [更新日志](CHANGELOG.md)
 
 ## 功能概览
 
@@ -17,7 +19,7 @@
 | 赛后交流 | 战斗动态、受限额保护的视频上传、评论与点赞 |
 | 管理与访问 | 用户、公告、赛事和同步管理，桌面页面与手机页面共享账号和数据 |
 
-当前产品是一房一局：一个房间完成一次报名、一次分队和一场比赛档案。分队强度来自用户资料估计，不代表已校准的胜率。完整规则见 [房间、比赛与分队规则](docs/product/product-rules.md)。
+当前产品是一房一局：一个房间完成一次报名、一次分队和一场比赛档案。分队强度来自用户资料估计，不代表已校准的胜率。完整规则见 [房间、比赛与分队规则](docs/产品/房间比赛与分队规则.md)。
 
 ## 部署与运行能力
 
@@ -25,11 +27,8 @@
 - 自适应资源调度根据内存、CPU 和请求压力收缩内部任务，普通 API 与实时订阅分别限额，并回收空闲缓存和 Worker。
 - 结构化日志包含请求、任务、进程和发布标识；健康检查区分存活与就绪，配合进程监督和有期限的优雅退出。
 - 更新按构建、停写、备份、迁移、启动及电脑/手机入口检查执行；支持本地卷和经检查的 rclone/OSS 业务文件存储。
-- 本地或 PM2 数据可通过统一入口导出、迁入空容器存储并核对媒体 SHA-256，保留历史视频记录和文件路径；失败保持停写并保留报告。
 
-共享应用参数沿用根目录 `.env`，容器配置和差异写入 `.env.docker`，Compose 调用共享脚本生成配置。具体预算、恢复条件和验收边界见 [资源调度与自动恢复](docs/operations/resource-governor.md) 与 [部署手册](docs/operations/docker.md)。
-
-当前内部版本：[v1.1.0 / WZYWT-REL-0005](docs/releases/v1.1.0.md)（小更新，实现源码已提交；代码版本不代表生产已部署）。版本号按「大更新.小更新.子更新」排列，下一子更新为 `v1.1.1`；上一已登记代码版本为 [v1.0.3](docs/releases/v1.0.3.md)。
+运行参数统一填写 `.env`，Docker Compose 自动读取并分配给各服务。具体预算、恢复条件和验收边界见 [资源调度与自动恢复](docs/运维/资源调度与自动恢复.md) 与 [部署手册](docs/运维/容器部署.md)。
 
 ## 技术栈
 
@@ -37,73 +36,92 @@ Next.js 15、TypeScript、Tailwind CSS、Prisma/MySQL、Redis、iron-session、P
 
 ## 容器部署
 
-当前部署面向本地、局域网和云服务器容器，电脑和手机使用同一个站点。实施人员从 [Docker Compose 部署与运维手册](docs/operations/docker.md) 开始；容器职责和数据归属见 [Docker Compose 运行架构](docs/architecture/runtime-architecture.md)。
+用户配置只有 `.env` 和 `compose.yaml`。Docker Compose 主动读取 `.env`；内部 Node.js 模块处理连接派生、路径约定和启动校验，不需要用户编辑 JavaScript。实施手册见 [容器部署](docs/运维/容器部署.md)。
 
-**已有本地或 PM2 站点时，先按[原生数据迁入](docs/operations/docker.md#52-已有本地或-pm2-数据迁入)执行 `export-native`、`import-native`，再启动容器。** 配置继承不会复制旧数据库和视频；迁移需停止源 Web/Cron、导出完整备份、核对空目标及媒体完整性。旧视频保留原记录 ID 和相对路径，无需因换部署方式重新上传，仍须在真实电脑和手机验收播放、拖动。
-
-以下命令适用于**全新安装**。已安装 Node.js 24+ 和 Docker Desktop（Linux 容器）或 Docker Engine + Compose 2.20+ 时，可在项目根目录直接执行，无需宿主机先安装 npm 依赖、MySQL、Redis 或 Git：
+安装 Docker Desktop（Linux 容器）或 Docker Engine + Compose 2.20+ 后，在项目根目录执行：
 
 ```bash
-node scripts/compose.mjs init
-# 局域网 HTTP：在 .env.docker 按需覆盖 DEPLOY_ENVIRONMENT=local
-# 并设置 PUBLIC_ORIGIN=http://本机局域网IP:8001，Cookie 按部署手册检查
-node scripts/compose.mjs check
-node scripts/compose.mjs up
+cp .env.example .env
+# 填写 .env 中的实际密钥和 PUBLIC_ORIGIN；手机使用服务器局域网地址。
+docker compose up -d --build
+docker compose ps
 ```
 
-`.env.docker`（或 `--env-file` 指定的文件）只维护容器配置和需要覆盖的共享值，Session、访问入口、OCR、视频限额与资源调度等从可选的根目录 `.env` 继承。优先级为显式进程环境 > Docker 覆盖文件 > 根目录 `.env` 共享白名单 > 程序默认；缺项继承，`KEY=` 清除继承。原生数据库/Redis 地址、监听和宿主路径不继承。具体范围与旧配置去重见 [配置说明](docs/operations/docker.md#41-首次生成)。`compose.yaml` 保留拓扑，日常操作统一使用 `node scripts/compose.mjs`。
+已有构建后的日常启动使用 `docker compose up -d`。模板默认本地 HTTP、容器 MySQL 和关闭 OCR；公网启用 HTTPS 时，在同一 `.env` 修改访问模式、域名及可信代理。`MYSQL_MODE` 和 `OCR_MODE` 自动选择 profiles，无需额外填写一套服务配置。
 
-`init` 不修改 `.env`、不覆盖已有 Docker 配置；生成独立 MySQL 密码，根目录 `.env` 缺少非空 Session/OCR 密钥时补充随机值，临时进程密钥不作为持久来源。没有 `.env` 也可独立部署。云服务器已经通过 rclone 挂载 OSS 时，在 `.env.docker` 设置以下变量；路径、权限、迁移和验收要求见[部署手册的 rclone/OSS 章节](docs/operations/docker.md#3-rclone--oss-前置检查)：
+宿主已有 Node.js 24+ 时，也可用 `node scripts/compose.mjs init` 自动生成含独立随机密钥的 `.env`，替代手动复制填写密钥；已有配置不会覆盖。旧 `.env.docker` 可用 `node scripts/compose.mjs migrate-config --from .env.docker` 显式迁移，保留原密钥、路径和旧文件，并补齐直接 Compose 所需字段。
+
+业务数据使用持久卷。已有 rclone/OSS 挂载的 Linux 主机，在 `.env` 修改以下已有字段，路径由实施人员核实：
 
 ```dotenv
 STORAGE_MODE=rclone
+COMPOSE_FILE=compose.yaml:compose.oss.yaml
 OSS_MOUNT_PATH=/mnt/oss
 OSS_DATA_PATH=/mnt/oss/wzywt
 COMPOSE_BACKUP_DIR=/mnt/oss/wzywt/backups
 ```
 
-业务媒体/头像、Cron 英雄/皮肤文件与备份使用上述挂载目录；容器 MySQL 活动数据仍在本地数据库卷，外部 MySQL 保持已有存储，SQL 导出备份写入 OSS。实际路径由实施人员在部署时填写，不写死在项目中。
+媒体、头像及图鉴文件使用该挂载；MySQL、Redis 活动数据仍使用本地卷。复用已有数据库或 OCR 时，分别填写 `MYSQL_MODE=external`／`OCR_MODE=external` 和真实地址；外部 MySQL 的 `MYSQL_HOST` 必须替换默认的 `mysql`。Nginx 使用宿主现有安装。
 
-复用已有服务时，在 `.env.docker` 设置 `MYSQL_MODE=external`、`OCR_MODE=external`，填写现有连接信息；也可分别选择容器模式，OCR 可关闭。Nginx 继续使用宿主机现有安装。默认容器模式无需额外填写连接地址，详细步骤见 [部署手册的服务选择](docs/operations/docker.md#24-选择新建容器服务或复用已有服务)。
-
-## 源码开发
-
-下面是直接运行源码的方式：
-
-最低使用 Node.js 24，不设版本上限（`.nvmrc` 默认选择 24，CI 验证 24/26）；MySQL 8.0/8.4 由 CI migration + integration 矩阵验证。依赖安装以 `package-lock.json` 为准。
+完整宿主容量检查、停写备份、版本更新和测试数据清理由可选 Node.js 管理入口提供，需要宿主 Node.js 24+ 与 Compose 2.28+（推荐 2.30.1+），全部读取同一 `.env`：
 
 ```bash
+node scripts/compose.mjs check
+node scripts/compose.mjs backup
+node scripts/compose.mjs update
+```
+
+直接 `docker compose up` 提供每服务资源限制及启动校验，不执行上述完整备份和宿主总预算检查。已有业务数据的发布更新按部署手册执行，避免跳过备份。
+
+## 源码开发与环境选择
+
+统一模板同时覆盖开发和部署。各开发、测试、正式项目副本分别维护自己的私有 `.env`，使用独立资源和密钥；模板已经按共享配置、源码开发、OCR、Docker、资源调度和测试边界分组。
+
+| 场景 | 运行命令 | `NODE_ENV` | `.env` 的关键配置 |
+| --- | --- | --- | --- |
+| 源码热更新 | `npm run dev` / `npm run dev:all` | 开发入口使用 `development` | 本机独立开发库 `DATABASE_URL`、开发 Secret、`DEPLOY_ENVIRONMENT=local` |
+| 本地完整构建验收 | `npm run build` 后 `npm start` | 正式构建使用 `production` | 本地连接与 HTTP 地址、显式 `MEDIA_STORAGE_DIR` |
+| 局域网容器部署 | `docker compose up -d` | 容器固定 `production` | `MYSQL_*`、`DEPLOY_ENVIRONMENT=local`、服务器私网地址 |
+| 公网部署 | Compose 或 PM2 发布脚本 | `production` | `DEPLOY_ENVIRONMENT=production`、HTTPS 地址、精确可信代理 |
+| 自动化测试 | 对应 `test:*` 命令 | 测试进程按需使用 `test`，受测正式 Web 仍为 `production` | 本机独立 `_test` / `_ci` 库、测试专用文件目录与命令级授权 |
+
+`NODE_ENV` 控制框架运行方式，`DEPLOY_ENVIRONMENT` 控制访问地址、代理和 Cookie 策略，二者不能混用。`.env` 不固定 `NODE_ENV`，也不要填写 `NODE_ENV=local`。当前 `compose.yaml` 运行正式构建；修改源码需要热更新时使用 `npm run dev`。
+
+最低使用 Node.js 24（`.nvmrc` 默认选择 24，CI 验证 24/26），准备可访问的独立 MySQL 开发库。依赖安装以 `package-lock.json` 为准。首次运行按此顺序，已有 `.env` 时直接修改，不覆盖：
+
+```bash
+cp .env.example .env
+# 先填写本机开发 DATABASE_URL 和独立随机 SESSION_SECRET（至少 32 字符）。
+# 保持 DEPLOY_ENVIRONMENT=local，确认 PUBLIC_ORIGIN 与浏览器访问地址一致。
 npm ci
 npx prisma generate
 npx prisma migrate dev
 npm run dev
 ```
 
-开发服务固定使用 `http://127.0.0.1:8001`。先复制 `.env.example` 为 `.env`，再填写本地环境变量；禁止提交 `.env`。
+开发入口固定监听 `0.0.0.0:8001`，默认访问 `http://localhost:8001`；修改 `.env` 的 `HOST` / `PORT` 不会改变该开发命令。手机联调把 `PUBLIC_ORIGIN` 改为服务器实际局域网 IP，并放行 8001。需要后台任务时使用 `npm run dev:all`；单独开发 Cron 用 `npm run cron:dev`，手动同步用 `npm run sync-heroes -- --dev`。Docker 的 `mysql` / `host-machine` 是容器网络地址，不能照搬到源码开发的 `DATABASE_URL`。
 
-虚拟机也支持完整构建部署：设置 `DEPLOY_ENVIRONMENT=local`、`HOST=0.0.0.0` 和 `PUBLIC_ORIGIN=http://虚拟机私网IP:8001`，运行原有 `scripts/deploy.sh` 即可，无需公网或证书。使用独立测试数据库、Redis 和 Session Secret，详见[本地开发与虚拟机测试](docs/operations/deploy.md#本地开发与虚拟机测试)。
+源码开发可不配置 Redis 或 OCR；启用时使用独立开发服务。未配置媒体路径时，开发媒体位于 `.cache/media`，头像位于 `.cache/avatars`；这两处可能有业务内容。显式设置 `MEDIA_STORAGE_DIR` 后，头像默认跟随其 `avatars` 子目录，`AVATAR_DIR` 可另行覆盖。正式 `npm start` 必须配置持久媒体目录，PM2 发布和 Docker 分别自动使用各自的持久目录。
+
+完整本机/虚拟机步骤、配置示例及隔离测试方法见 [本地开发与虚拟机测试](docs/运维/原生部署.md#本地开发与虚拟机测试)。
+
+原生 PM2 的英雄／皮肤文件由发布脚本放入 runtime 的共享目录，release 更新后继续使用。旧实例首次迁入需要维护窗口，按 [原生图鉴迁入说明](docs/运维/原生部署.md#已有-pm2-实例的图鉴首次迁入) 执行；Docker 使用前述持久卷。
 
 ## 源码与 PM2 环境变量
 
-以下项目适用于直接运行源码和 PM2 部署。Compose 继承其中的共享应用白名单，并使用 `.env.docker` 设置容器配置和覆盖项，以 [Compose 手册](docs/operations/docker.md#4-生成并填写部署配置)为准。
+| 配置 | 源码开发 | 原生正式运行 |
+| --- | --- | --- |
+| `DATABASE_URL` | 本机独立开发库及专用账户 | 实际业务库；发布前先备份 |
+| `SESSION_SECRET` | 独立随机值，至少 32 字符 | 保持当前实例的私密随机值 |
+| `DEPLOY_ENVIRONMENT` / `PUBLIC_ORIGIN` | `local` 与真实本机/局域网 HTTP 地址 | 公网为 `production` 与 HTTPS；内网构建验收可用 `local` |
+| `TRUSTED_PROXY_CIDRS` | HTTP 直连留空 | 公网填写应用实际看到的代理对端 |
+| `HOST` / `PORT` | `npm run dev` 固定 `0.0.0.0:8001`，不读取这两项覆盖 | 原生 `npm start` / PM2 使用；PM2 默认 `127.0.0.1:8001` |
+| `MEDIA_STORAGE_DIR` / `AVATAR_DIR` | 可选独立开发文件目录 | 直接启动需设置媒体目录；PM2 发布自动使用 runtime 持久目录 |
+| `REDIS_URL` / `REDIS_REQUIRED` | 可选；使用独立开发 Redis | 按实际依赖决定是否强制就绪 |
+| `MATCH_OCR_ENDPOINT` / `MATCH_OCR_TOKEN` | endpoint 留空关闭，填写后连接实际开发服务 | 使用现有服务与令牌；Compose 服务选择另由 `OCR_MODE` 控制 |
+| `HEALTH_DETAILS_TOKEN` | 按需启用 | 可选内部 readiness 令牌，仅通过请求头发送 |
 
-源码/PM2 生产必填项只有：
-
-- `DATABASE_URL`：MySQL 连接字符串。
-- `SESSION_SECRET`：至少 32 字符；生产缺失时应用拒绝启动。
-- `PUBLIC_ORIGIN`：批准的 HTTPS 站点地址（如 `https://game.example.com`），供设备/登录跳转和公网发布验收使用，须与 Nginx/TLS 站点一致。
-
-可选项：
-
-- `DEPLOY_ENVIRONMENT`：默认 `production`（HTTPS）；`local` 允许内网 HTTP，并按协议自动设置登录 Cookie。
-- `REDIS_URL` / `REDIS_REQUIRED`：Redis 与是否作为强制健康依赖。
-- `MATCH_OCR_ENDPOINT` / `MATCH_OCR_TOKEN`：六图 OCR；未配置时识别入口 fail-closed。仓库 RapidOCR 支持六类结算截图结构化辅助识别，要求受支持的固定版式与六页输入，结果必须人工复核；[OCR 服务与验收说明](docs/operations/ocr.md)。
-- `HEALTH_DETAILS_TOKEN`：可选内部 readiness 指标令牌，只通过请求头发送。
-- `HOST` / `PORT`：仅在不用默认 `127.0.0.1:8001` 时设置。
-- `MEDIA_STORAGE_DIR` / `AVATAR_DIR`：本地开发可覆盖；生产部署脚本自动指向 runtime 的持久化 shared 目录。
-- `SEED_ADMIN_*` / `SEED_USER_PASSWORD`：仅开发 seed，禁止进入生产 `.env`。
-
-部署路径、Git、PM2、命令位置、备份和 Nginx/TLS 不是普通应用 `.env` 必填项。完整说明见 [部署指南](docs/operations/deploy.md)。
+`SEED_*`、`ALLOW_INTEGRATION_TEST_DATABASE` 与 `E2E_ALLOW_TEST_DATABASE` 属于隔离测试命令，不作为默认开发或正式配置启用。开发、测试、正式环境的库、Redis、Secret 和文件目录分别管理；`NODE_ENV=test` 本身不会隔离数据。部署路径、PM2、备份和 Nginx/TLS 的自动发现及可选覆盖见 [原生部署指南](docs/运维/原生部署.md)。
 
 ## 数据库 Migration
 
@@ -127,20 +145,18 @@ npm run build
 
 ## 架构与部署
 
-- [维护者权威入口](docs/operations/maintenance.md)
-- [代码分层架构](docs/architecture/code-architecture.md)
-- [Redis API 数据路径](docs/architecture/redis-api-data-path.md)
-- [2026-10-18 审计修复处理记录](docs/audits/remediation-2026-10-18.md)
-- [Docker Compose 运行架构](docs/architecture/runtime-architecture.md)
-- [Docker Compose 部署与运维](docs/operations/docker.md)
-- [房间、比赛与分队规则](docs/product/product-rules.md)
-- [依赖与 overrides](docs/operations/dependencies.md)
-- [原生 PM2 部署说明](docs/operations/deploy.md)
-- [健康检查与告警](docs/operations/observability.md)
-- [资源调度、内存回收与自动恢复](docs/operations/resource-governor.md)
-- [Nginx 与 SSL/TLS](docs/operations/nginx-configuration.md)
+- [维护者权威入口](docs/运维/维护指南.md)
+- [代码分层架构](docs/架构/代码分层.md)
+- [Docker Compose 运行架构](docs/架构/容器运行架构.md)
+- [Docker Compose 部署与运维](docs/运维/容器部署.md)
+- [房间、比赛与分队规则](docs/产品/房间比赛与分队规则.md)
+- [依赖与 overrides](docs/运维/依赖治理.md)
+- [原生 PM2 部署说明](docs/运维/原生部署.md)
+- [健康检查与告警](docs/运维/健康检查与告警.md)
+- [资源调度、内存回收与自动恢复](docs/运维/资源调度与自动恢复.md)
+- [Nginx 与 SSL/TLS](docs/运维/反向代理与证书.md)
 - [安全问题报告](SECURITY.md)
-- [正式版本登记](docs/releases/README.md)
+- [正式版本登记](docs/版本/导读.md)
 
 容器部署使用：
 
@@ -156,7 +172,7 @@ bash scripts/deploy.sh --check
 bash scripts/deploy.sh
 ```
 
-两条路线不能在同一实例混用。PM2 脚本使用独立 release、数据库备份、`prisma migrate deploy`、原子切换、release-aware health 和失败回切；Compose 路线由 `scripts/compose.mjs` 管理容器、备份和迁移。Hero Sync 与代码发布解耦。`scripts/deploy-win.bat` 已停用。
+两条路线不能在同一实例混用。PM2 脚本使用独立 release、数据库备份、`prisma migrate deploy`、原子切换、release-aware health 和失败回切；Compose 路线由 `scripts/compose.mjs` 管理容器、备份和迁移。Hero Sync 与代码发布解耦。`scripts/deployment/deploy-win.bat` 已停用。
 
 ## License
 

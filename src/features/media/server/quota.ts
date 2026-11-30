@@ -11,11 +11,9 @@ export type MediaUploadKind = "match-screenshot" | "combat-video";
 
 function configuredBytes(name: string, fallback: number): number {
   const value = process.env[name]?.trim();
-  if (!value) return fallback;
-  if (!/^\d+$/.test(value)) throw new Error(`${name} must be a non-negative safe integer`);
+  if (!value || !/^\d+$/.test(value)) return fallback;
   const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > MAX_SAFE_QUOTA) throw new Error(`${name} must be a non-negative safe integer`);
-  return parsed;
+  return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= MAX_SAFE_QUOTA ? parsed : fallback;
 }
 
 function quotaLimits() {
@@ -61,7 +59,6 @@ export async function reserveMediaUpload(
   requestedBytes: number,
   now = new Date(),
   ttlMs = RESERVATION_TTL_MS,
-  replacingReservationId?: string,
 ): Promise<{ id: string; bytes: number; expiresAt: Date }> {
   if (!Number.isSafeInteger(requestedBytes) || requestedBytes <= 0) {
     throw new ServiceError("VALIDATION_ERROR", "媒体预留大小无效");
@@ -76,18 +73,14 @@ export async function reserveMediaUpload(
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       return await prisma.$transaction(async (tx) => {
-        const previous = replacingReservationId ? await tx.mediaUploadReservation.findFirst({
-          where: { id: replacingReservationId, userId, kind, state: "RESERVED", storageKey: null, expiresAt: { gt: now } },
-          select: { id: true, expiresAt: true },
-        }) : null;
-        if (replacingReservationId && !previous) throw new ServiceError("CONFLICT", "媒体上传预留已失效，请重新上传");
-        const activeReservation = { state: "RESERVED", expiresAt: { gt: now }, ...(previous ? { id: { not: previous.id } } : {}) };
+        const activeReservation = { state: "RESERVED", expiresAt: { gt: now } };
         const [
           userScreenshots,
           userVideos,
           allScreenshots,
           allVideos,
-          dailyUsage,
+          dailyScreenshots,
+          dailyVideos,
           userReserved,
           allReserved,
           dailyReserved,
@@ -96,14 +89,15 @@ export async function reserveMediaUpload(
           tx.combatPost.aggregate({ where: { authorId: userId, status: { not: "deleted" } }, _sum: { size: true } }),
           tx.matchScreenshot.aggregate({ _sum: { size: true } }),
           tx.combatPost.aggregate({ where: { status: { not: "deleted" } }, _sum: { size: true } }),
-          tx.mediaUploadUsage.aggregate({ where: { userId, createdAt: { gte: dayStart } }, _sum: { bytes: true } }),
+          tx.matchScreenshot.aggregate({ where: { uploadedById: userId, createdAt: { gte: dayStart } }, _sum: { size: true } }),
+          tx.combatPost.aggregate({ where: { authorId: userId, status: { not: "deleted" }, createdAt: { gte: dayStart } }, _sum: { size: true } }),
           tx.mediaUploadReservation.aggregate({ where: { userId, ...activeReservation }, _sum: { bytes: true } }),
           tx.mediaUploadReservation.aggregate({ where: activeReservation, _sum: { bytes: true } }),
-          tx.mediaUploadReservation.aggregate({ where: { userId, ...activeReservation }, _sum: { bytes: true } }),
+          tx.mediaUploadReservation.aggregate({ where: { userId, createdAt: { gte: dayStart }, ...activeReservation }, _sum: { bytes: true } }),
         ]);
         const userStored = sumNumber(userScreenshots._sum.size) + sumNumber(userVideos._sum.size) + sumNumber(userReserved._sum.bytes);
         const globalStored = sumNumber(allScreenshots._sum.size) + sumNumber(allVideos._sum.size) + sumNumber(allReserved._sum.bytes);
-        const userDaily = sumNumber(dailyUsage._sum.bytes) + sumNumber(dailyReserved._sum.bytes);
+        const userDaily = sumNumber(dailyScreenshots._sum.size) + sumNumber(dailyVideos._sum.size) + sumNumber(dailyReserved._sum.bytes);
         const exceeded = [
           { scope: "USER_STORED", current: userStored, limit: limits.userStored },
           { scope: "USER_DAILY", current: userDaily, limit: limits.userDaily },
@@ -119,10 +113,7 @@ export async function reserveMediaUpload(
           });
         }
         const expiresAt = new Date(now.getTime() + ttlMs);
-        const reservation = previous ? await tx.mediaUploadReservation.update({
-          where: { id: previous.id }, data: { bytes: BigInt(requestedBytes) },
-          select: { id: true, bytes: true, expiresAt: true },
-        }) : await tx.mediaUploadReservation.create({
+        const reservation = await tx.mediaUploadReservation.create({
           data: { id: randomUUID(), userId, kind, bytes: BigInt(requestedBytes), expiresAt },
           select: { id: true, bytes: true, expiresAt: true },
         });
@@ -152,7 +143,7 @@ export async function attachMediaReservation(
     throw new ServiceError("CONFLICT", "媒体上传预留已失效或实际大小超出预留");
   }
   const updated = await prisma.mediaUploadReservation.updateMany({
-    where: { id: reservationId, userId, state: "RESERVED", storageKey: null, expiresAt: { gt: new Date() } },
+    where: { id: reservationId, userId, state: "RESERVED", storageKey: null },
     data: { storageKey, bytes: BigInt(actualBytes) },
   });
   if (updated.count !== 1) throw new ServiceError("CONFLICT", "媒体上传预留状态已变化");
@@ -166,10 +157,9 @@ export async function consumeMediaReservation(
   actualBytes: number,
 ): Promise<void> {
   const removed = await tx.mediaUploadReservation.deleteMany({
-    where: { id: reservationId, userId, state: "RESERVED", storageKey, bytes: BigInt(actualBytes), expiresAt: { gt: new Date() } },
+    where: { id: reservationId, userId, state: "RESERVED", storageKey, bytes: BigInt(actualBytes) },
   });
   if (removed.count !== 1) throw new ServiceError("CONFLICT", "媒体上传预留已失效，请重新上传");
-  await tx.mediaUploadUsage.create({ data: { id: reservationId, userId, bytes: BigInt(actualBytes) } });
 }
 
 export async function releaseMediaReservation(reservationId: string, userId: number): Promise<void> {
@@ -182,7 +172,7 @@ export async function processExpiredMediaReservations(
   limit = 50,
 ): Promise<{ processed: number; failed: number }> {
   const reservations = await prisma.mediaUploadReservation.findMany({
-    where: { state: { in: ["RESERVED", "CLEANING"] }, expiresAt: { lte: now } },
+    where: { state: "RESERVED", expiresAt: { lte: now } },
     orderBy: { expiresAt: "asc" },
     take: Math.max(1, Math.min(200, limit)),
     select: { id: true, storageKey: true },
@@ -191,16 +181,8 @@ export async function processExpiredMediaReservations(
   let failed = 0;
   for (const reservation of reservations) {
     try {
-      const claimed = await prisma.mediaUploadReservation.updateMany({
-        where: { id: reservation.id, expiresAt: { lte: now }, OR: [
-          { state: "RESERVED" }, { state: "CLEANING", updatedAt: { lte: new Date(now.getTime() - 5 * 60_000) } },
-        ] },
-        data: { state: "CLEANING" },
-      });
-      if (claimed.count !== 1) continue;
-      const owned = await prisma.mediaUploadReservation.findUnique({ where: { id: reservation.id }, select: { storageKey: true } });
-      if (owned?.storageKey) await storage.delete(owned.storageKey);
-      await prisma.mediaUploadReservation.deleteMany({ where: { id: reservation.id, state: "CLEANING" } });
+      if (reservation.storageKey) await storage.delete(reservation.storageKey);
+      await prisma.mediaUploadReservation.deleteMany({ where: { id: reservation.id, state: "RESERVED", expiresAt: { lte: now } } });
       processed++;
     } catch {
       failed++;

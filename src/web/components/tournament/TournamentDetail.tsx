@@ -1,85 +1,86 @@
 "use client";
 
-import "@/web/styles/yanwu-workspaces.css";
-import { useCallback, useEffect, useState } from "react";
-import { CalendarModal } from "@/web/components/ui/CalendarModal";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
+import { CalendarModal } from "@/web/components/ui/CalendarModal";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useToast } from "@/web/components/ui/Toast";
 import { copyText } from "@/web/components/ui/clipboard";
 import { ROLE_LABELS } from "@/core/game";
 import { getCurrentUser } from "@/features/auth/client/api";
 import { protectedPageLoginRedirect } from "@/features/auth/redirect";
+import { effectiveTournamentStatus, isTournamentRegistrationWindowOpen, TOURNAMENT_CAPACITY } from "@/features/tournaments/model";
 import {
-  addTemporaryPlayer,
   extendTournament,
   getTournament,
   joinTournament,
-  kickTournamentPlayer,
   leaveTournament,
-  resignTournamentAdmin,
   splitTournament,
-  updateTournament,
-  updateTournamentAdmin,
 } from "@/features/tournaments/client/api";
 
-import type { PlayerInfo, SplitResult, Tournament } from "./detail/types";
-import { LineupPanel } from "./detail/LineupPanel";
-import { RoomSkeleton } from "./detail/RoomSkeleton";
-import { RoomHeader } from "./detail/RoomHeader";
-import { RoomVisitorPreview } from "./detail/RoomVisitorPreview";
-import { RoomAdminMessage } from "./detail/RoomAdminMessage";
-import { RoomAdminControls } from "./detail/RoomAdminControls";
-import { RoomAnnouncement } from "./detail/RoomAnnouncement";
-import { RoomMembers } from "./detail/RoomMembers";
-import { RoomResultWorkspace } from "./detail/RoomResultWorkspace";
+import type { Tournament, SplitResult, TournamentViewer } from "./TournamentDetail.types";
+import { TournamentAdminControls } from "./TournamentAdminControls";
+import { TournamentAnnouncement } from "./TournamentAnnouncement";
+import { TournamentMembers } from "./TournamentMembers";
+import { TournamentResults } from "./TournamentResults";
+
+// ============================================================================
+// TournamentDetail — 赛事详情主页面
+// ============================================================================
+const WAITING_ROOM_REFRESH_MS = 15_000;
 
 export function TournamentDetail() {
-  const params = useParams();
+  const { id } = useParams<{ id: string }>();
+  return <TournamentRoom key={id} id={id} />;
+}
+
+function TournamentRoom({ id }: { id: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const prefix = /^\/m(?:\/|$)/.test(pathname) ? "/m" : "";
-  const id = params.id as string;
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [splitResult, setSplitResult] = useState<SplitResult | null>(null);
   const [adminMsg, setAdminMsg] = useState("");
-  const [me, setMe] = useState<{ userId: number; role?: string } | null>(null);
+  const [me, setMe] = useState<TournamentViewer | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [editingAnnouncement, setEditingAnnouncement] = useState(false);
-  const [announcementText, setAnnouncementText] = useState("");
-  const [promotingId, setPromotingId] = useState<number | null>(null);
-  const [demotingId, setDemotingId] = useState<number | null>(null);
-  const [showExtendCalendar, setShowExtendCalendar] = useState(false);
-  const [addingFiller, setAddingFiller] = useState(false);
-  const [splitTab, setSplitTab] = useState("result");
-  const [primaryAction, setPrimaryAction] = useState<"join" | "leave" | "split" | null>(null);
+  const [extendFrom, setExtendFrom] = useState<string | null>(null);
+  const roomSession = useRef<AbortController | null>(null);
+  const pendingRead = useRef<AbortController | null>(null);
   const { success, error: showError } = useToast();
 
   const redirectToLogin = useCallback(() => {
     router.replace(protectedPageLoginRedirect(pathname + window.location.search));
   }, [pathname, router]);
 
-  const refreshTournament = useCallback(async (signal?: AbortSignal) => {
+  const refreshTournament = useCallback(async (background = false) => {
+    if (!roomSession.current || roomSession.current.signal.aborted || (background && pendingRead.current)) return;
+    pendingRead.current?.abort();
+    const request = new AbortController();
+    pendingRead.current = request;
     try {
-      const { ok, status, data } = await getTournament(id, signal);
-      if (signal?.aborted) return;
+      const { ok, status, data } = await getTournament(id, request.signal);
+      if (request.signal.aborted) return;
       if (ok && data.tournament) {
         setLoadError(null);
         setTournament(data.tournament);
         setSplitResult(data.splitResult || null);
       } else if (status === 401) {
         redirectToLogin();
-      } else {
+      } else if (!background || status === 403 || status === 404) {
         setLoadError(data.error || "战场加载失败，请稍后重试");
       }
     } catch (error) {
-      if (!signal?.aborted) setLoadError(error instanceof Error ? error.message : "战场加载失败，请稍后重试");
+      if (!background && !request.signal.aborted) setLoadError(error instanceof Error ? error.message : "战场加载失败，请稍后重试");
+    } finally {
+      if (pendingRead.current === request) pendingRead.current = null;
     }
   }, [id, redirectToLogin]);
 
   useEffect(() => {
     const controller = new AbortController();
+    roomSession.current = controller;
     setTournament(null);
     setSplitResult(null);
     setLoadError(null);
@@ -92,159 +93,80 @@ export function TournamentDetail() {
         }
         if (!ok) throw new Error(status === 403 ? "当前账号无法访问战场" : "登录状态检查失败，请稍后重试");
         setMe(data.user);
-        await refreshTournament(controller.signal);
+        await refreshTournament();
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : "战场加载失败，请稍后重试");
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      pendingRead.current?.abort();
+    };
   }, [loadAttempt, refreshTournament, redirectToLogin]);
 
+  const membership = tournament?.players.find(player => player.userId === me?.userId);
+  const waitingForSplit = !loadError && !!membership && !splitResult
+    && (tournament?.status === "recruiting" || tournament?.status === "locked");
+
+  useEffect(() => {
+    if (!waitingForSplit) return;
+    const refreshVisibleRoom = () => {
+      if (document.visibilityState === "visible") void refreshTournament(true);
+    };
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) refreshVisibleRoom(); };
+    const timer = window.setInterval(refreshVisibleRoom, WAITING_ROOM_REFRESH_MS);
+    document.addEventListener("visibilitychange", refreshVisibleRoom);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisibleRoom);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [refreshTournament, waitingForSplit]);
+
   async function join() {
-    if (primaryAction) return;
-    setPrimaryAction("join");
-    try {
-      const { ok, data } = await joinTournament(id);
-      if (ok) { void refreshTournament(); success("已加入战场！"); }
-      else showError(data.error || "加入失败");
-    } catch { showError("加入失败，请检查连接后重试"); }
-    finally { setPrimaryAction(null); }
+    const { ok, data } = await joinTournament(id);
+    if (ok) { void refreshTournament(); success("已加入战场！"); }
+    else showError(data.error || "加入失败");
   }
 
   async function leave() {
-    if (primaryAction || !confirm("确定退出赛事吗？退出后将不再占用参赛位置。")) return;
-    setPrimaryAction("leave");
-    try {
-      const { ok, data } = await leaveTournament(id);
-      if (ok) { void refreshTournament(); success("已退出战场"); }
-      else showError(data.error || "退出失败");
-    } catch { showError("退出失败，请检查连接后重试"); }
-    finally { setPrimaryAction(null); }
+    const { ok, data } = await leaveTournament(id);
+    if (ok) { void refreshTournament(); success("已退出战场"); }
+    else showError(data.error || "退出失败");
   }
 
   async function doSplit() {
-    if (primaryAction) return;
     setAdminMsg("");
-    if (playerCount !== 10) {
-      setAdminMsg(`分队需要正好10人，当前${playerCount}人`);
+    if (playerCount !== TOURNAMENT_CAPACITY) {
+      setAdminMsg(`分队需要正好${TOURNAMENT_CAPACITY}人，当前${playerCount}人`);
       return;
     }
-    setPrimaryAction("split");
-    try {
-      const { ok, data } = await splitTournament<SplitResult & { error?: string; isBeforeDeadline?: boolean }>(id);
-      if (ok) {
-        setSplitResult(data);
-        setTournament((prev) => prev ? { ...prev, status: "completed", splitResult: data } : null);
-        if (data.isBeforeDeadline) {
-          success("分队完成！（截止时间未到，提前锁定）");
-        } else {
-          success("分队完成！");
-        }
+    const { ok, data } = await splitTournament<SplitResult & { error?: string; isBeforeDeadline?: boolean }>(id);
+    if (ok) {
+      pendingRead.current?.abort();
+      setSplitResult(data);
+      setTournament((prev) => prev ? { ...prev, status: "completed", splitResult: data } : null);
+      if (data.isBeforeDeadline) {
+        success("分队完成！（截止时间未到，提前锁定）");
       } else {
-        setAdminMsg(data.error || "分队失败");
+        success("分队完成！");
       }
-    } catch { setAdminMsg("分队失败，请检查连接后重试；当前成员名单会保留。"); }
-    finally { setPrimaryAction(null); }
+    } else {
+      setAdminMsg(data.error || "分队失败");
+    }
   }
 
   async function doExtend(datetime: string) {
-    setShowExtendCalendar(false);
+    setExtendFrom(null);
     setAdminMsg("");
     const { ok, data } = await extendTournament(id, new Date(datetime).toISOString());
     if (ok) { void refreshTournament(); success("截止时间已延长"); }
     else showError(data.error || "延长失败");
   }
 
-  async function copyRoomCode() {
-    if (!tournament) return;
-    try {
-      await copyText(tournament.code);
-      success("房间号已复制: " + tournament.code);
-    } catch {
-      showError("复制失败，请手动复制房间号：" + tournament.code);
-    }
-  }
-
-  async function addFiller() {
-    setAddingFiller(true);
-    const n = tempCount + 1;
-    const { ok, data } = await addTemporaryPlayer(id, `补位${n}`);
-    setAddingFiller(false);
-    if (ok) { void refreshTournament(); success(`已添加补位${n}`); }
-    else showError(data.error || "添加补位失败");
-  }
-
-  async function togglePublic() {
-    if (!tournament) return;
-    const { ok, data } = await updateTournament(id, {
-      isPublic: !tournament.isPublic,
-    });
-    if (ok) { void refreshTournament(); success(tournament.isPublic ? "已设为私有" : "已设为公开"); }
-    else showError(data.error || "修改房间状态失败");
-  }
-
-  async function resignAdmin() {
-    if (!confirm("确定辞去管理权限吗？你将变为普通选手。")) return;
-    const { ok, data } = await resignTournamentAdmin(id);
-    if (ok) { void refreshTournament(); success("已辞去管理权限"); }
-    else showError(data.error || "辞去管理失败");
-  }
-
-  async function saveAnnouncement() {
-    const { ok, data } = await updateTournament(id, {
-      announcement: announcementText || null,
-    });
-    if (ok) {
-      success("公告已更新");
-      setEditingAnnouncement(false);
-      void refreshTournament();
-    } else {
-      showError(data.error || "更新失败");
-    }
-  }
-
-  async function promotePlayer(p: PlayerInfo) {
-    const username = p.isTemporary ? (p.tempName || "临时选手") : p.user.username;
-    if (!confirm(`确定将 ${username} 设为管理吗？管理可以管理房间、踢人、分队。`)) return;
-    setPromotingId(p.userId);
-    try {
-      const { ok, data } = await updateTournamentAdmin(id, p.userId, "promote");
-      if (ok) { void refreshTournament(); success(`已将 ${username} 设为管理`); }
-      else showError(data.error || "设置管理失败");
-    } finally {
-      setPromotingId(null);
-    }
-  }
-
-  async function demotePlayer(p: PlayerInfo) {
-    const username = p.isTemporary ? (p.tempName || "临时选手") : p.user.username;
-    if (!confirm(`确定撤销 ${username} 的管理权限吗？`)) return;
-    setDemotingId(p.userId);
-    try {
-      const { ok, data } = await updateTournamentAdmin(id, p.userId, "demote");
-      if (ok) { void refreshTournament(); success(`已撤销 ${username} 的管理权限`); }
-      else showError(data.error || "撤销管理失败");
-    } finally {
-      setDemotingId(null);
-    }
-  }
-
-  async function kickPlayer(p: PlayerInfo) {
-    const name = p.isTemporary ? (p.tempName || "补位选手") : p.user.username;
-    const isCoOwner = tournament?.admins.some(a => a.userId === p.userId && a.role === "co_owner");
-    const msg = p.isTemporary
-      ? `确定移除补位选手 ${name} 吗？`
-      : isCoOwner
-        ? `确定将管理 ${name} 降级并踢出吗？`
-        : `确定踢出 ${name} 吗？`;
-    if (!confirm(msg)) return;
-    const { ok, data } = await kickTournamentPlayer(id, p.userId);
-    if (ok) { void refreshTournament(); success(p.isTemporary ? "已移除补位" : isCoOwner ? "已降级并踢出" : "已踢出"); }
-    else showError(data.error || "踢出失败");
-  }
-
   if (loadError) return (
-    <div className="page-shell page-shell--medium">
+    <div className="tournament-detail page-shell page-shell--medium">
       <div className="card" role="alert">
         <h1 className="text-xl font-bold text-text">暂时无法进入战场</h1>
         <p className="mt-3 text-text-muted break-words">{loadError}</p>
@@ -256,84 +178,179 @@ export function TournamentDetail() {
     </div>
   );
 
-  if (!tournament) return <RoomSkeleton />;
+  // ── SKELETON LOADING ──
+  if (!tournament) return (
+    <div className="tournament-detail page-shell page-shell--medium">
+      {/* Title skeleton */}
+      <div className="skeleton" style={{ height: 40, width: 240, marginBottom: 12, borderRadius: "var(--radius-sm)" }} />
+      <div className="skeleton" style={{ height: 16, width: 320, maxWidth: "100%", marginBottom: 36, borderRadius: "var(--radius-sm)" }} />
 
+      {/* Card skeleton */}
+      <div className="card" style={{ padding: "24px", marginBottom: 20 }}>
+        <div className="skeleton" style={{ height: 14, width: 80, marginBottom: 16, borderRadius: 4 }} />
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="skeleton" style={{ height: 34, width: 110, borderRadius: "var(--radius-sm)" }} />
+          ))}
+        </div>
+      </div>
+
+      {/* Action skeleton */}
+      <div style={{ display: "flex", gap: 12 }}>
+        <div className="skeleton" style={{ height: 44, width: 140, borderRadius: "var(--radius-sm)" }} />
+        <div className="skeleton" style={{ height: 44, width: 120, borderRadius: "var(--radius-sm)" }} />
+      </div>
+    </div>
+  );
+
+  // ── PERMISSION CHECKS ──
   const isAdmin = tournament.admins.some((a) => a.userId === me?.userId);
   const isOwner = tournament.admins.some((a) => a.userId === me?.userId && a.role === "owner");
-  const isPlayer = tournament.players.some((p) => p.userId === me?.userId);
+  const isPlayer = !!membership;
   const playerCount = tournament.playerCount
     ?? tournament.players.filter((p) => !p.isSpectator).length;
   const tempCount = tournament.players.filter((p) => p.isTemporary && !p.isSpectator).length;
-  const spectatorCount = tournament.players.filter((p) => p.isSpectator).length;
-  const permissions = { isAdmin, isOwner, isPlayer };
-  const counts = { playerCount, tempCount, spectatorCount };
+  const isOverdue = tournament.deadline ? new Date(tournament.deadline) < new Date() : false;
+
+  const isFull = playerCount >= TOURNAMENT_CAPACITY;
+  const effectiveStatus = effectiveTournamentStatus(tournament.status, splitResult !== null);
+  const canJoin = !isFull && isTournamentRegistrationWindowOpen(effectiveStatus, tournament.deadline);
   const ownTeam = splitResult?.teamRed.some(p => p.userId === me?.userId) ? "red"
     : splitResult?.teamBlue.some(p => p.userId === me?.userId) ? "blue" : null;
   const ownSlot = ownTeam && splitResult
     ? (ownTeam === "red" ? splitResult.teamRed : splitResult.teamBlue).find(p => p.userId === me?.userId)
     : undefined;
+  const isSplit = effectiveStatus === "completed";
+  const isCapacityLocked = isFull && !isSplit;
+  const statusLabel =
+    effectiveStatus === "finished" ? "已结束"
+    : isSplit ? "已分队"
+    : isCapacityLocked ? "满员已截止"
+    : canJoin ? "报名中"
+    : "报名已截止";
+
+  const statusTone = canJoin ? "open" : isSplit ? "split" : "closed";
 
   return (
-    <div className="tournament-detail page-shell page-shell--wide animate-fade-in">
-      <RoomHeader tournament={tournament} permissions={permissions} playerCount={playerCount}
-        hasSplitResult={!!splitResult} onCopyCode={copyRoomCode} onExtend={() => setShowExtendCalendar(true)} />
-      {(isPlayer || isAdmin) && <nav className="room-task-nav" aria-label="房间任务导航">
-        {ownTeam && <a href="#my-lineup">我的分队</a>}
-        <a href="#room-members">选手名单 <span>{playerCount}/10</span></a>
-        {isAdmin && <a href="#room-management">房间管理</a>}
-        {splitResult && <a href="#room-results">分队与比赛档案</a>}
-      </nav>}
-      <CalendarModal open={showExtendCalendar} onClose={() => setShowExtendCalendar(false)} onSelect={doExtend} initialValue={tournament.deadline} minValue={tournament.deadline} title="延长报名截止时间" confirmLabel="确认延长" />
-      {splitResult && ownTeam && (
-        <section id="my-lineup" className="room-own-lineup" aria-labelledby="my-split-title" tabIndex={-1}>
-          <h2 id="my-split-title" className="section-title">我的分队结果</h2>
-          <p className="yanwu-own-role">我的分路：{ROLE_LABELS[ownSlot?.roleType || ""] || "待确认"}</p>
-          <LineupPanel teamColor={ownTeam} splitResult={splitResult} currentUserId={me?.userId} />
+    <div
+      className="tournament-detail page-shell page-shell--wide animate-fade-in"
+    >
+
+      <nav className="room-breadcrumb" aria-label="面包屑"><Link href={`${prefix}/tournaments`}>赛事大厅</Link><span aria-hidden="true">/</span><span>赛事房间</span></nav>
+      <div className="room-stage">
+      <header className="room-masthead">
+        <div className="room-masthead-title">
+          <span className="room-status" data-tone={statusTone}>{statusLabel}</span>
+          <h1>{tournament.name}</h1>
+        </div>
+        <div className="room-capacity">
+          <span>参战席位</span>
+          <strong>{playerCount}<small> / {TOURNAMENT_CAPACITY}</small></strong>
+          <div className="room-capacity-track" aria-hidden="true">
+            {Array.from({ length: TOURNAMENT_CAPACITY }, (_, index) => <i key={index} data-filled={index < playerCount} />)}
+          </div>
+        </div>
+        <div className="room-masthead-meta">
+          <button
+            type="button"
+            className="room-code"
+            aria-label={`复制房间号 ${tournament.code}`}
+            title="点击复制房间号"
+            onClick={async () => {
+              try { await copyText(tournament.code); success("房间号已复制: " + tournament.code); }
+              catch { showError("复制失败，请手动复制房间号：" + tournament.code); }
+            }}
+          >
+            <span>房间号</span>
+            <strong>#{tournament.code}</strong>
+            <ArenaIcon name="copy" width="14" height="14" />
+          </button>
+          <div className="room-deadline">
+          <span><ArenaIcon name="clock" width="15" height="15" />截止时间 <time dateTime={tournament.deadline}>{new Date(tournament.deadline).toLocaleString("zh-CN", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>{isOverdue && "（已过期）"}</span>
+          {isAdmin && !splitResult && playerCount < TOURNAMENT_CAPACITY && (
+            <button type="button" className="btn-subtle" onClick={() => setExtendFrom(tournament.deadline)}>延长截止</button>
+          )}
+          </div>
+        </div>
+      </header>
+
+      <div className="room-outcome" aria-live="polite" aria-atomic="true">
+      {waitingForSplit && !membership?.isSpectator && (
+        <section className="room-waiting" aria-labelledby="room-wait-title">
+          <span className="room-wait-registration"><ArenaIcon name="shield" width="16" height="16" />已报名</span>
+          <div>
+            <h2 id="room-wait-title">{isFull
+              ? (isAdmin ? "人已到齐，可以分队" : "人已到齐，等待分队")
+              : `还差 ${TOURNAMENT_CAPACITY - playerCount} 人到齐`}</h2>
+            <p>{!isFull && !canJoin ? "报名已截止，等待房间管理调整。"
+              : isFull && isAdmin ? "在房间管理中确认分队，队员就能看到各自的队伍和分路。"
+              : "房主或管理员分队后，这里会显示你的队伍和分路。"}</p>
+          </div>
         </section>
       )}
-      {/* Visitor preview excludes private member identities. */}
-      {!isPlayer && !isAdmin && tournament.status === "recruiting" && tournament.isPublic && (
-        <RoomVisitorPreview tournament={tournament} playerCount={playerCount} joining={primaryAction === "join"} onJoin={join} />
+      {ownTeam && (
+        <section aria-labelledby="my-split-title" className={`room-own-result room-own-result--${ownTeam}`}>
+          <span className="room-team-emblem"><ArenaIcon name="crest" width="24" height="24" /></span>
+          <div><h2 id="my-split-title">我的分队结果</h2>
+          <strong>{ownTeam === "red" ? "红队" : "蓝队"}</strong></div>
+          <p>我的分路：{ROLE_LABELS[ownSlot?.assignedRole ?? ownSlot?.roleType ?? ""] || "待确认"}</p>
+        </section>
       )}
-      {adminMsg && <RoomAdminMessage adminMsg={adminMsg} />}
-      <div className="room-workspace-layout" data-has-sidebar={isPlayer || isAdmin}>
-      {(isPlayer || isAdmin) && <aside className="room-workspace-sidebar" aria-label="房间信息与管理">
-      {isAdmin && (
-        <RoomAdminControls tournament={tournament} isOwner={isOwner} playerCount={playerCount}
-          hasSplitResult={!!splitResult} addingFiller={addingFiller} splitting={primaryAction === "split"}
-          actions={{ split: doSplit, addFiller, togglePublic, resignAdmin }} />
+      </div>
+      </div>
+
+      <CalendarModal
+        open={extendFrom !== null && isAdmin && !splitResult}
+        onClose={() => setExtendFrom(null)}
+        onSelect={doExtend}
+        initialValue={extendFrom ?? tournament.deadline}
+        minValue={extendFrom ?? tournament.deadline}
+        title="延长报名截止时间"
+        confirmLabel="确认延长"
+      />
+
+      <TournamentResults
+        tournament={tournament} splitResult={splitResult} me={me}
+        ownTeam={ownTeam} isAdmin={isAdmin} isOwner={isOwner}
+      />
+
+      {/* Visitor preview — information first, member identities stay private */}
+      {!isPlayer && !isAdmin && tournament.isPublic && (
+        <section className="room-visitor">
+          <div><h2>{canJoin ? "加入前请确认房间信息" : "房间信息"}</h2>
+            <h3>房间公告</h3><p>{tournament.announcement || "房主暂未发布公告"}</p>
+          </div>
+          <button onClick={join} disabled={!canJoin} className="btn-primary">
+            {canJoin ? "确认加入" : isFull ? "房间已满员" : "报名已截止"}
+          </button>
+        </section>
       )}
-      <RoomAnnouncement announcement={tournament.announcement} canView={isPlayer || isAdmin} isAdmin={isAdmin}
-        editingAnnouncement={editingAnnouncement} announcementText={announcementText}
-        onTextChange={setAnnouncementText} onSave={saveAnnouncement}
-        onCancel={() => setEditingAnnouncement(false)}
-        onEdit={() => { setEditingAnnouncement(true); setAnnouncementText(tournament.announcement || ""); }} />
+
+      {adminMsg && <p className="room-message" role="status">{adminMsg}</p>}
+
+      {(isPlayer || isAdmin) && <div className="room-directory">
+        <TournamentMembers
+          id={id} tournament={tournament} splitResult={splitResult} me={me}
+          isAdmin={isAdmin} isOwner={isOwner}
+          playerCount={playerCount} tempCount={tempCount}
+          refreshTournament={refreshTournament}
+        />
+        {(isAdmin || tournament.announcement) && <aside className="room-desk">
+          <TournamentAnnouncement id={id} tournament={tournament} isPlayer={isPlayer} isAdmin={isAdmin} refreshTournament={refreshTournament} />
+          <TournamentAdminControls id={id} tournament={tournament} splitResult={splitResult} isAdmin={isAdmin} isOwner={isOwner}
+            playerCount={playerCount} tempCount={tempCount} doSplit={doSplit} refreshTournament={refreshTournament} />
+        </aside>}
+      </div>}
+      {/*  LEAVE (non-admin players)                                            */}
+      {/* ================================================================== */}
       {!isAdmin && isPlayer && tournament.status === "recruiting" && (
-        <div className="room-membership-actions">
-          <p>已为你保留参赛位置，等待人齐后由房主分队。</p>
-          <button onClick={leave} disabled={Boolean(primaryAction)} className="btn-subtle room-leave-button">
-            {primaryAction === "leave" ? "退出中…" : "退出赛事"}
+        <div className="room-leave">
+          <button onClick={leave} className="btn-danger">
+            退出赛事
           </button>
         </div>
       )}
-      </aside>}
-      <div className="room-workspace-main">
-      {(isPlayer || isAdmin) && (
-        <section id="room-members" tabIndex={-1} aria-label="选手名单">
-        <RoomMembers tournament={tournament} splitResult={splitResult} currentUserId={me?.userId}
-          permissions={permissions} counts={counts} promotingId={promotingId} demotingId={demotingId}
-          actions={{ promotePlayer, demotePlayer, kickPlayer }} />
-        </section>
-      )}
-      {splitResult && (
-        <section id="room-results" tabIndex={-1} aria-label="分队与比赛档案">
-        <RoomResultWorkspace tournament={tournament} splitResult={splitResult} ownTeam={ownTeam}
-          currentUserId={me?.userId} isOwner={isOwner} canManageArchive={isAdmin || me?.role === "admin"}
-          splitTab={splitTab} onTabChange={setSplitTab} />
-        </section>
-      )}
-      </div>
-      </div>
+
     </div>
   );
 }

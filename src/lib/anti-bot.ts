@@ -1,10 +1,27 @@
 // HTTP retry strategy with rotating browser headers; no browser fallback.
 
-import { readResponseBytes, readResponseJson, readResponseText } from "@/lib/http-response";
-import { decodeHtmlBytes } from "@/lib/html-encoding";
+import { readResponseJson, readResponseText } from "@/lib/http-response";
 
-import { validateCrawlUrl } from "@/core/crawl-url";
-export { validateCrawlUrl } from "@/core/crawl-url";
+const ALLOWED_CRAWL_HOSTS = new Set(["pvp.qq.com", "game.gtimg.cn"]);
+
+export function validateCrawlUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new TypeError("爬取地址格式无效");
+  }
+  if (
+    url.protocol !== "https:"
+    || url.username
+    || url.password
+    || !ALLOWED_CRAWL_HOSTS.has(url.hostname.toLowerCase())
+  ) {
+    throw new TypeError("爬取地址仅允许受信任的 HTTPS 官方域名");
+  }
+  // 保留 `{id}` 等受控路径模板，URL 对象仅用于协议和主机校验。
+  return value.trim();
+}
 
 const USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -34,9 +51,9 @@ export function getRandomUA(): string {
 
 export async function fetchWithRetry(
   url: string,
-  options: { timeout?: number; referer?: string; isJson?: boolean; isHtml?: boolean } = {}
+  options: { timeout?: number; referer?: string; isJson?: boolean } = {}
 ): Promise<{ ok: boolean; status: number; text?: string; json?: unknown }> {
-  const { timeout = 10000, referer, isJson, isHtml } = options;
+  const { timeout = 10000, referer, isJson } = options;
   const safeUrl = validateCrawlUrl(url);
 
   // Tier 1: Regular fetch with rotating browser headers (5 retries)
@@ -58,9 +75,7 @@ export async function fetchWithRetry(
         return {
           ok: true,
           status: res.status,
-          text: isJson ? undefined : isHtml
-            ? decodeHtmlBytes(await readResponseBytes(res, 5 * 1024 * 1024), res.headers.get("content-type") || "")
-            : await readResponseText(res, 5 * 1024 * 1024),
+          text: isJson ? undefined : await readResponseText(res, 5 * 1024 * 1024),
           json: isJson ? await readResponseJson(res, 5 * 1024 * 1024) : undefined,
         };
       }

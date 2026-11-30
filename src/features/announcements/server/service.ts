@@ -19,18 +19,16 @@ async function getUniqueSlug(base: string, excludeId?: number): Promise<string> 
   return `${base.slice(0, 48)}-${Date.now().toString(36)}`;
 }
 
-export async function listAdminAnnouncements(page = 1, pageSize = 50) {
+export async function listAdminAnnouncements() {
   return prisma.announcement.findMany({
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: pageSize, skip: (page - 1) * pageSize,
+    orderBy: { createdAt: "desc" },
   });
 }
 
-export async function listPublishedAnnouncements(full = false, page = 1, pageSize = 50) {
+export async function listPublishedAnnouncements(full = false) {
   const announcements = await prisma.announcement.findMany({
     where: { published: true },
-    orderBy: [{ version: "desc" }, { createdAt: "desc" }, { id: "desc" }],
-    take: pageSize, skip: (page - 1) * pageSize,
+    orderBy: [{ version: "desc" }, { createdAt: "desc" }],
     select: full
       ? { title: true, version: true, brief: true, content: true, slug: true, createdAt: true }
       : { title: true, version: true, brief: true, slug: true, createdAt: true },

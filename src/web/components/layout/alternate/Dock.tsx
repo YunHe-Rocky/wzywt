@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { ArenaIcon, type ArenaIconName } from "@/web/components/arena/ArenaIcon";
 
-const items: { path: string; label: string; icon: ArenaIconName }[] = [
+const tabs: { path: string; label: string; icon: ArenaIconName }[] = [
   { path: "/", label: "首页", icon: "home" },
-  { path: "/tournaments", label: "演武", icon: "swords" },
+  { path: "/tournaments", label: "赛事", icon: "swords" },
+  { path: "/catalog", label: "图鉴", icon: "book" },
   { path: "/combat", label: "动态", icon: "news" },
   { path: "/me", label: "我的", icon: "user" },
 ];
@@ -15,36 +16,53 @@ const items: { path: string; label: string; icon: ArenaIconName }[] = [
 export function Dock() {
   const pathname = usePathname();
   const prefix = /^\/m(?:\/|$)/.test(pathname) ? "/m" : "";
-  const basePath = pathname.replace(/^\/m(?=\/|$)/, "") || "/";
-  const [subOpen, setSubOpen] = useState(false);
-  const [pendingPath, setPendingPath] = useState<string | null>(null);
+  const path = pathname.slice(prefix.length) || "/";
+  const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLElement>(null);
-  const active = (path: string) => path === "/" ? basePath === "/" : basePath.startsWith(path);
-  useEffect(() => { setSubOpen(false); setPendingPath(null); }, [pathname]);
+  const isActive = (to: string) => path === to || (to !== "/" && path.startsWith(to + "/"));
+  const catalogActive = isActive("/heroes") || isActive("/equipment");
+
+  useEffect(() => { setOpen(false); }, [pathname]);
   useEffect(() => {
-    if (!pendingPath) return;
-    const timer = window.setTimeout(() => setPendingPath(null), 6000);
-    return () => window.clearTimeout(timer);
-  }, [pendingPath]);
-  useEffect(() => {
-    if (!subOpen) return;
-    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setSubOpen(false); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); setSubOpen(false); trigger.current?.focus(); } };
+    if (!open) return;
+    function outside(event: PointerEvent) { if (!root.current?.contains(event.target as Node)) setOpen(false); }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") { setOpen(false); trigger.current?.focus(); }
+    }
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
-  }, [subOpen]);
-  const selectionPath = pendingPath || basePath;
-  const selectedIndex = subOpen || /^\/(heroes|equipment)(\/|$)/.test(selectionPath) ? 2
-    : selectionPath === "/" ? 0 : selectionPath.startsWith("/tournaments") ? 1 : selectionPath.startsWith("/combat") ? 3 : selectionPath.startsWith("/me") ? 4 : -1;
-  function navItem(item: typeof items[number]) {
-    return <Link key={item.path} href={`${prefix}${item.path}`} prefetch={item.path === "/combat" ? false : undefined} className={`arena-dock-item pointer-events-auto ${pendingPath === item.path ? "is-active" : ""}`} aria-label={item.label} aria-current={active(item.path) ? "page" : undefined} onClick={() => { if (!active(item.path)) setPendingPath(item.path); setSubOpen(false); }}><ArenaIcon name={item.icon} /><span>{item.label}</span></Link>;
-  }
-  return <nav ref={root} className="dock-shell fixed bottom-0 left-0 right-0 flex-col items-center pointer-events-none" aria-label="底部导航" aria-busy={Boolean(pendingPath)}>
-    {pendingPath && <div className="dock-route-progress" aria-hidden="true" />}
-    {subOpen && <div id="dock-catalog-menu" className="arena-dock-catalog pointer-events-auto">{[{ path: "/heroes", label: "英雄", icon: "crest" as const }, { path: "/equipment", label: "装备", icon: "swords" as const }].map(item => <Link key={item.path} href={`${prefix}${item.path}`} aria-current={active(item.path) ? "page" : undefined} onClick={() => { if (!active(item.path)) setPendingPath(item.path); setSubOpen(false); }}><ArenaIcon name={item.icon} />{item.label}</Link>)}</div>}
-    <span className="arena-dock-selection" aria-hidden="true" data-index={selectedIndex} style={{ "--dock-index": Math.max(0, selectedIndex) } as CSSProperties} />
-    {items.slice(0,2).map(navItem)}<button ref={trigger} type="button" className={`arena-dock-item pointer-events-auto ${active("/heroes") || active("/equipment") || subOpen ? "is-active" : ""}`} aria-label={subOpen ? "关闭图鉴菜单" : "打开图鉴菜单"} aria-expanded={subOpen} aria-controls="dock-catalog-menu" onClick={() => setSubOpen(value => !value)}><ArenaIcon name="book" /><span>图鉴</span></button>{items.slice(2).map(navItem)}
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+
+  return <nav className="edition-dock dock-shell" ref={root} aria-label="底部导航">
+    <div className="edition-dock-bar">
+      {tabs.map(({ path: to, label, icon }) => to === "/catalog"
+        ? <div key={to} className="edition-dock-catalog" data-current={catalogActive || open}
+            onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
+            <button type="button" ref={trigger} className="edition-tab" data-current={catalogActive || open}
+              aria-current={!open && catalogActive ? "true" : undefined}
+              aria-label={open ? "关闭图鉴菜单" : "打开图鉴菜单"} aria-expanded={open}
+              aria-controls={open ? "dock-catalog-menu" : undefined} onClick={() => setOpen(value => !value)}>
+              <ArenaIcon name={icon} />{label}
+            </button>
+            {open && <div id="dock-catalog-menu" className="edition-dock-menu">
+              <Link href={prefix + "/heroes"} onClick={() => setOpen(false)} aria-current={isActive("/heroes") ? "page" : undefined}>
+                <ArenaIcon name="crest" />英雄<ArenaIcon name="chevron" />
+              </Link>
+              <Link href={prefix + "/equipment"} onClick={() => setOpen(false)} aria-current={isActive("/equipment") ? "page" : undefined}>
+                <ArenaIcon name="swords" />装备<ArenaIcon name="chevron" />
+              </Link>
+            </div>}
+          </div>
+        : <Link className="edition-tab" key={to} href={to === "/" ? prefix || "/" : prefix + to}
+            prefetch={to === "/me" || to === "/combat" ? false : undefined}
+            aria-current={isActive(to) ? "page" : undefined} data-current={!open && isActive(to)} onClick={() => setOpen(false)}>
+            <ArenaIcon name={icon} width={20} height={20} />{label}
+          </Link>)}
+    </div>
   </nav>;
 }

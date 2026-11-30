@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 import path from "node:path";
 
@@ -9,6 +10,8 @@ const browserPath = process.env.E2E_BROWSER_PATH;
 if (!username || !password || !browserPath) {
   throw new Error("Missing E2E runtime configuration");
 }
+
+await mkdir(path.resolve(".cache/test-results"), { recursive: true });
 
 const browser = await chromium.launch({ headless: true, executablePath: browserPath });
 const context = await browser.newContext({ locale: "zh-CN" });
@@ -89,6 +92,7 @@ try {
   }
 
   await goto("/tournaments", "1");
+  await page.getByRole("button", { name: "创建房间", exact: true }).click();
   await page.getByRole("button", { name: "截止时间", exact: true }).click();
   const calendar = page.getByRole("dialog", { name: "设置报名截止时间" });
   await calendar.waitFor();
@@ -101,7 +105,7 @@ try {
   }
   await page.waitForTimeout(300);
   await page.screenshot({
-    path: path.resolve(".planning/layout-calendar-mobile.png"),
+    path: path.resolve(".cache/test-results/layout-calendar-mobile.png"),
     fullPage: true,
   });
   await page.getByRole("button", { name: "关闭日期时间选择器" }).click();
@@ -135,13 +139,14 @@ try {
   }
   await page.waitForTimeout(300);
   await page.screenshot({
-    path: path.resolve(".planning/layout-hero-select-mobile.png"),
+    path: path.resolve(".cache/test-results/layout-hero-select-mobile.png"),
     fullPage: true,
   });
   await page.getByRole("button", { name: "关闭英雄列表" }).click();
 
   await page.setViewportSize({ width: 812, height: 375 });
   await goto("/tournaments", "1");
+  await page.getByRole("button", { name: "创建房间", exact: true }).click();
   await page.getByRole("button", { name: "截止时间", exact: true }).click();
   const landscapeCalendar = page.getByRole("dialog", { name: "设置报名截止时间" });
   await landscapeCalendar.waitFor();
@@ -158,6 +163,7 @@ try {
     await assertNoHorizontalOverflow(`${route} 1440px`);
   }
   await goto("/tournaments", "1");
+  await page.getByRole("button", { name: "创建房间", exact: true }).click();
   await page.getByRole("button", { name: "截止时间", exact: true }).click();
   const desktopCalendar = page.getByRole("dialog", { name: "设置报名截止时间" });
   const desktopGridColumns = await desktopCalendar.locator(".calendar-content").evaluate(
@@ -168,7 +174,7 @@ try {
   }
   await page.waitForTimeout(300);
   await page.screenshot({
-    path: path.resolve(".planning/layout-calendar-desktop.png"),
+    path: path.resolve(".cache/test-results/layout-calendar-desktop.png"),
     fullPage: true,
   });
 } finally {

@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import {
+  effectiveTournamentStatus,
+  isTournamentRegistrationWindowOpen,
   resolveRecruitmentStatus,
   TOURNAMENT_CAPACITY,
 } from "@/features/tournaments/model";
@@ -40,11 +42,8 @@ async function assertCanAddPlayer(
   if (!tournament) {
     throw new TournamentCapacityError("TOURNAMENT_NOT_FOUND", "赛事不存在", 404);
   }
-  if (
-    tournament.status !== "recruiting"
-    || tournament.deadline.getTime() <= Date.now()
-    || tournament.splitResult !== null
-  ) {
+  const status = effectiveTournamentStatus(tournament.status, tournament.splitResult !== null);
+  if (!isTournamentRegistrationWindowOpen(status, tournament.deadline)) {
     throw new TournamentCapacityError("TOURNAMENT_CLOSED", "赛事已截止报名", 400);
   }
 
@@ -196,14 +195,10 @@ export async function reconcileTournamentCapacity(
   });
 
   if (status !== tournament.status) {
-    const changed = await database.tournament.updateMany({
-      where: { id: tournamentId, status: tournament.status, splitResult: { equals: Prisma.DbNull } },
+    await database.tournament.update({
+      where: { id: tournamentId },
       data: { status },
     });
-    if (changed.count !== 1) {
-      const current = await database.tournament.findUnique({ where: { id: tournamentId }, select: { status: true } });
-      return current ? { playerCount, status: current.status } : null;
-    }
   }
   return { playerCount, status };
 }

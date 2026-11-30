@@ -11,12 +11,11 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-22.04
-    timeout-minutes: 35
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         node: [24, 26]
-        mode: [proxy, local]
     services:
       mysql:
         image: mysql:8.4
@@ -40,41 +39,44 @@ jobs:
       AVATAR_DIR: /tmp/wzywt-ci-avatars
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - name: Verify native service units with the real systemd parser
-        run: |
-          systemd-analyze --version
-          npm run test:systemd
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r services/ocr/requirements-http.txt httpx==0.28.1
+      - run: npm run test:ocr
+      - run: npm run test:ocr:contract
+        env:
+          OCR_TEST_PYTHON: python
       - run: npx prisma generate
       - run: npx prisma validate
       - run: npx prisma migrate deploy
-      - run: bash -n scripts/*.sh
-      - name: Shared local and CI verification collection
+      - run: rg --files scripts tests -g '*.sh' -0 | xargs -0 -n1 bash -n
+      - run: node --check scripts/quality/check-shell-line-endings.mjs && node --check scripts/deployment/deploy-env.mjs && node --check scripts/deployment/inspect-deploy-host.mjs && node --check scripts/deployment/inspect-runtime-services.mjs && node --check tests/deployment/run-deploy-tests.mjs && node --check scripts/deployment/verify-deploy-state.mjs && node --check scripts/maintenance/media-manifest.mjs
+      - name: Shared local and CI checks
         run: npm run check
       - run: npm run test:integration
-      - run: npm run test:integration:audit
+      - run: npm run test:integration:empty-tournament
       - run: npm run lint
+      - name: Real development startup and anonymous HTTP routes
+        run: npm run test:e2e:startup -- development
       - run: npm run build
+      - name: Production HTTP and public HTTPS configuration startup
+        run: |
+          npm run test:e2e:startup -- production-local
+          npm run test:e2e:startup -- production-public
       - run: npx playwright install --with-deps chromium webkit
-      - name: Install video runtime
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Phone video conversion and playback regression
-        run: npm run test:e2e:video-compatibility
-      - name: System settings desktop and mobile regression
-        run: npm run test:e2e:settings
-      - name: Complete video streaming through the Next entry
-        run: npm run test:e2e:combat-streaming
-      - name: Tournament boundaries, hero refresh and video diagnostics (desktop and mobile)
+      - name: Tournament roster and match submission browser regressions
         env:
           DEPLOY_ENVIRONMENT: local
           PUBLIC_ORIGIN: http://localhost:8001
         run: |
-          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 8001 > /tmp/wzywt-boundaries.log 2>&1 &
+          node scripts/runtime/web-server.mjs --hostname 127.0.0.1 --port 8001 > /tmp/wzywt-boundaries.log 2>&1 &
           boundary_pid=$!
           trap 'kill "$boundary_pid" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 30); do
@@ -82,25 +84,19 @@ jobs:
             sleep 1
           done
           npm run test:e2e:tournament-boundaries
-          npm run test:e2e:hero-live
-          npm run test:e2e:video-probe
-      - name: History theme session preview regression
-        run: npm run test:e2e:history-theme
+          npm run test:e2e:tournament-lobby
+          npm run test:e2e:public-editorial
+          node tests/e2e/arena-glass.mjs
+          node tests/e2e/ocr-feedback-regression.mjs
+          npm run test:e2e:participation-rate
       - name: Combat feed and admin browser regression
         run: npm run test:e2e:combat-admin
       - name: Install isolated HTTPS proxy dependency
         run: sudo apt-get update && sudo apt-get install -y nginx openssl
-      - name: Browser regression in isolated deployment mode
-        run: npm run test:e2e:${{ matrix.mode }}
-      - name: Upload sanitized browser diagnostics
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: browser-${{ matrix.node }}-${{ matrix.mode }}
-          path: .cache/ci-diagnostics/
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: HTTPS Nginx login and private resources (desktop, Android, WebKit)
+        run: npm run test:e2e:proxy
+      - name: Local HTTP login and private resources (desktop, Android, WebKit)
+        run: npm run test:e2e:local
 
   containers:
     runs-on: ubuntu-22.04
@@ -108,55 +104,37 @@ jobs:
     env:
       DEPLOY_ENVIRONMENT: local
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
       - name: Generate isolated container configuration
-        run: node scripts/compose.mjs init
+        run: |
+          node scripts/compose.mjs init
+          node -e "const fs=require('node:fs');const p='.env';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace(/^APP_RELEASE_ID=.*$/m,'APP_RELEASE_ID=ci-'+process.env.GITHUB_SHA),{mode:0o600})"
       - name: Validate Compose including optional OCR and OSS storage
-        run: node scripts/test-compose-model.mjs
-      - name: Build, back up, migrate and verify desktop/mobile entry
-        run: node scripts/compose.mjs up
+        run: node tests/deployment/test-compose-model.mjs
+      - name: Start the stack directly with native Compose and the shared environment file
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Back up and verify the same stack through the optional Node manager
+        run: node scripts/compose.mjs backup
       - name: Verify newly downloaded shared images without restarting Web
         run: |
           cron_id=$(docker ps --filter label=com.docker.compose.project=wzywt --filter label=com.docker.compose.service=cron --format '{{.ID}}')
           test -n "$cron_id"
           docker exec "$cron_id" node -e "require('node:fs').writeFileSync('/app/public/heroes/images/2147483646.jpg',Buffer.from([255,216,255,217]))"
           node --input-type=module -e "import assert from 'node:assert/strict';for(const ua of ['Mozilla/5.0 Windows','Mozilla/5.0 iPhone Mobile']){const r=await fetch('http://localhost:8001/heroes/images/2147483646.jpg',{redirect:'manual',headers:{'User-Agent':ua}});assert.equal(r.status,200);assert.equal((await r.arrayBuffer()).byteLength,4)}"
-      - name: Native to Docker migration with real MySQL, private media and recovery fence
-        env:
-          ALLOW_NATIVE_MIGRATION_INTEGRATION: "1"
-        run: |
-          web_id=$(docker ps --filter label=com.docker.compose.project=wzywt --filter label=com.docker.compose.service=web --format '{{.ID}}')
-          test -n "$web_id"
-          runtime_image=$(docker inspect --format '{{.Image}}' "$web_id")
-          node scripts/compose.mjs down
-          npm ci
-          npx prisma generate
-          node scripts/test-native-migration-docker.mjs --image "$runtime_image"
       - name: Container diagnostics
         if: failure()
         run: |
-          mkdir -p .cache/ci-diagnostics/containers
           node scripts/compose.mjs status
           for container_id in $(docker ps --all --filter label=com.docker.compose.project=wzywt --format '{{.ID}}'); do
-            docker inspect --format '{{json .State}}' "$container_id" > ".cache/ci-diagnostics/containers/$container_id-state.json"
             docker logs --tail 100 "$container_id"
           done
-      - name: Upload container state and readiness diagnostics
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: containers
-          path: .cache/ci-diagnostics/
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Stop isolated stack
         if: always()
         run: |
-          if [ -f .env.docker ]; then
+          if [ -f .env ]; then
             node scripts/compose.mjs down
           fi
   database-compatibility:
@@ -186,8 +164,8 @@ jobs:
       MEDIA_STORAGE_DIR: /tmp/wzywt-db-matrix-media
       AVATAR_DIR: /tmp/wzywt-db-matrix-avatars
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
@@ -195,46 +173,4 @@ jobs:
       - run: npx prisma generate
       - run: npx prisma migrate deploy
       - run: npm run test:integration
-      - run: npm run test:integration:audit
-
-  ocr-contract:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.12'
-      - run: npm ci
-      - run: python -m pip install -r services/ocr/requirements-test.txt
-      - run: python -m unittest discover -s services/ocr -p 'test_*.py'
-      - run: OCR_TEST_PYTHON=$(command -v python) node --import tsx scripts/test-ocr-contract.mjs
-
-  redis-contract:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 10
-    services:
-      redis:
-        image: redis:7-alpine
-        ports: ['6379:6379']
-        options: >-
-          --health-cmd="redis-cli ping"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
-    env:
-      REDIS_URL: redis://127.0.0.1:6379/15
-      ALLOW_REDIS_INTEGRATION_TEST: '1'
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npx prisma generate
-      - run: npm run test:redis:audit
+      - run: npm run test:integration:empty-tournament

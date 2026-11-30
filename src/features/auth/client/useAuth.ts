@@ -26,8 +26,7 @@ export function useAuth() {
   }, []);
 
   const logout = useCallback(async () => {
-    const result = await logoutRequest();
-    if (!result.ok) throw new Error("退出失败，请重试");
+    await logoutRequest();
     window.dispatchEvent(new Event("wzywt:auth-identity-changed"));
     setUser(null);
     router.push("/login"); router.refresh();

@@ -40,15 +40,18 @@ async function removeMutableAccountData(tx: Prisma.TransactionClient, userId: nu
 export async function deleteUserAndOwnedTournamentsInTransaction(
   tx: Prisma.TransactionClient,
   userId: number,
-  expectedVersion?: number,
 ): Promise<{ mode: "deleted" | "anonymized" }> {
-  const user = await tx.user.findUnique({ where: { id: userId }, select: { role: true, deletedAt: true, sessionVersion: true } });
+  const user = await tx.user.findUnique({ where: { id: userId }, select: { role: true, deletedAt: true } });
   if (!user) throw new ServiceError("NOT_FOUND", "用户不存在");
-  if (expectedVersion !== undefined && user.sessionVersion !== expectedVersion) throw new ServiceError("CONFLICT", "账户凭据已变化，请重新验证");
   if (user.deletedAt) return { mode: "anonymized" };
   if (user.role === "admin") throw new ServiceError("BUSINESS_VALIDATION_FAILED", "管理员账户不能从个人入口注销，请先由另一管理员完成权限交接");
   const ownedCount = await tx.tournamentAdmin.count({ where: { userId, role: "owner" } });
   if (ownedCount > 0) throw new ServiceError("BUSINESS_VALIDATION_FAILED", "请先转交或主动删除自己创建的房间，再注销账户");
+  const awaitingArchive = await tx.tournamentPlayer.findFirst({
+    where: { userId, isSpectator: false, tournament: { splitResult: { not: Prisma.DbNull }, matches: { none: {} } } },
+    select: { tournament: { select: { name: true } } },
+  });
+  if (awaitingArchive) throw new ServiceError("CONFLICT", `请先联系房主为「${awaitingArchive.tournament.name}」创建比赛档案，再注销账户`);
 
   const preserveHistory = await hasHistoricalReferences(tx, userId);
   await removeMutableAccountData(tx, userId);
@@ -79,8 +82,8 @@ export async function deleteUserAndOwnedTournamentsInTransaction(
   return { mode: "anonymized" };
 }
 
-export async function deleteUserAndOwnedTournaments(userId: number, expectedVersion?: number): Promise<{ mode: "deleted" | "anonymized" }> {
-  return prisma.$transaction((tx) => deleteUserAndOwnedTournamentsInTransaction(tx, userId, expectedVersion), {
+export async function deleteUserAndOwnedTournaments(userId: number): Promise<{ mode: "deleted" | "anonymized" }> {
+  return prisma.$transaction((tx) => deleteUserAndOwnedTournamentsInTransaction(tx, userId), {
     isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
   });
 }

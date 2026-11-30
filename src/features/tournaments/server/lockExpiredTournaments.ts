@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { TEMPORARY_CLEANUP_STATUSES } from "@/features/tournaments/model";
 import { deleteOrphanedTournaments } from "./lifecycle";
@@ -11,55 +12,39 @@ export interface LockedTournament {
 
 export async function lockExpiredTournaments(now: Date = new Date()): Promise<LockedTournament[]> {
   await deleteOrphanedTournaments();
-  const expired = await prisma.tournament.findMany({
-    where: {
-      deadline: { lte: now },
-      OR: [
-        { status: TEMPORARY_CLEANUP_STATUSES[0] },
-        {
-          status: TEMPORARY_CLEANUP_STATUSES[1],
-          players: { some: { isTemporary: true, user: { isTemporary: true } } },
-        },
-      ],
-    },
-    include: {
-      players: {
-        where: { isTemporary: true, user: { isTemporary: true } },
-        select: { userId: true },
-      },
-      _count: {
+  const temporaryPlayer = { isTemporary: true, user: { isTemporary: true } };
+  const eligible: Prisma.TournamentWhereInput = {
+    deadline: { lte: now },
+    splitResult: { equals: Prisma.DbNull },
+    OR: [
+      { status: TEMPORARY_CLEANUP_STATUSES[0] },
+      { status: TEMPORARY_CLEANUP_STATUSES[1], players: { some: temporaryPlayer } },
+    ],
+  };
+  const candidates = await prisma.tournament.findMany({ where: eligible, select: { id: true } });
+  const locked: LockedTournament[] = [];
+  for (const { id } of candidates) {
+    const result = await prisma.$transaction(async (tx) => {
+      // A split may have committed since the scan. Check eligibility in the same
+      // serializable transaction that removes the temporary roster entries.
+      const room = await tx.tournament.findFirst({
+        where: { ...eligible, id },
         select: {
-          players: { where: { isSpectator: false } },
+          name: true,
+          players: { where: temporaryPlayer, select: { userId: true } },
         },
-      },
-    },
-  });
-
-  if (expired.length === 0) return [];
-
-  const temporaryUserIds = Array.from(new Set(
-    expired.flatMap((tournament) => tournament.players.map((player) => player.userId)),
-  ));
-
-  await prisma.$transaction([
-    prisma.user.deleteMany({
-      where: {
-        id: { in: temporaryUserIds },
-        isTemporary: true,
-      },
-    }),
-    ...expired.map((tournament) =>
-      prisma.tournament.updateMany({
-        where: { id: tournament.id, status: { in: [...TEMPORARY_CLEANUP_STATUSES] } },
-        data: { status: "locked" },
-      }),
-    ),
-  ]);
-
-  return expired.map((tournament) => ({
-    id: tournament.id,
-    name: tournament.name,
-    playerCount: tournament._count.players - tournament.players.length,
-    removedTemporaryPlayers: tournament.players.length,
-  }));
+      });
+      if (!room) return null;
+      await tx.tournament.update({ where: { id }, data: { status: "locked" } });
+      const temporaryIds = room.players.map(({ userId }) => userId);
+      if (temporaryIds.length) {
+        await tx.tournamentPlayer.deleteMany({ where: { tournamentId: id, userId: { in: temporaryIds } } });
+        await tx.user.deleteMany({ where: { id: { in: temporaryIds }, isTemporary: true, tournamentPlayers: { none: {} } } });
+      }
+      const playerCount = await tx.tournamentPlayer.count({ where: { tournamentId: id, isSpectator: false } });
+      return { id, name: room.name, playerCount, removedTemporaryPlayers: temporaryIds.length };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    if (result) locked.push(result);
+  }
+  return locked;
 }

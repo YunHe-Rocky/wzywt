@@ -79,8 +79,7 @@ pid ${quote(join(directory, "nginx.pid"))};
 error_log ${quote(join(directory, "nginx-error.log"))};
 events { worker_connections 128; }
 http {
-  log_format safe '$msec $request_method $uri $status $request_time';
-  access_log ${quote(join(directory, "nginx-access.log"))} safe;
+  access_log off;
   client_body_temp_path ${quote(join(directory, "body"))};
   proxy_temp_path ${quote(join(directory, "proxy"))};
   server {
@@ -91,7 +90,7 @@ http {
     location / {
       proxy_pass http://127.0.0.1:8001;
       proxy_http_version 1.1;
-      proxy_set_header Host $http_host;
+      proxy_set_header Host localhost:8001;
       proxy_set_header X-Real-IP $remote_addr;
       proxy_set_header X-Forwarded-For $remote_addr;
       proxy_set_header X-Forwarded-Host $http_host;
@@ -111,10 +110,11 @@ http {
   newsPrepared = true;
   const env = { ...process.env, NODE_ENV: "production", PUBLIC_ORIGIN: origin, E2E_BASE_URL: origin,
     DEPLOY_ENVIRONMENT: local ? "local" : "production",
+    TRUSTED_PROXY_CIDRS: local ? "" : "127.0.0.1/32",
     APP_RELEASE_ID: "", REDIS_URL: "", REDIS_REQUIRED: "0", SESSION_COOKIE_SECURE: "",
     MEDIA_STORAGE_DIR: join(directory, "media"), AVATAR_DIR: join(directory, "avatars"),
     ...(!local ? { NODE_EXTRA_CA_CERTS: cert } : {}) };
-  background(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "8001"], "next", env);
+  background(process.execPath, ["scripts/runtime/web-server.mjs", "-H", "127.0.0.1", "-p", "8001"], "next", env);
   if (!local) {
     await run(nginx, ["-p", `${directory.replaceAll("\\", "/")}/`, "-c", config, "-t"]);
     background(nginx, ["-p", `${directory.replaceAll("\\", "/")}/`, "-c", config, "-g", "daemon off;"], "nginx", env);
@@ -129,13 +129,13 @@ http {
     await new Promise((done) => setTimeout(done, 500));
   }
   if (!healthy) throw new Error("Test entry readiness timed out");
-  await run(process.execPath, ["scripts/public-entry-smoke.mjs", origin, "development"], { env });
-  const failures = [];
-  for (const name of ["ci-auth-resource", "login-transition", "room-profile", "room-archive", "tactic-layer", "changelog"]) {
-    try { await run(process.execPath, [`tests/e2e/${name}-regression.mjs`], { env }); }
-    catch (error) { failures.push(error); }
-  }
-  if (failures.length) throw new AggregateError(failures, `${failures.length} browser suites failed`);
+  await run(process.execPath, ["scripts/deployment/public-entry-smoke.mjs", origin, "development"], { env });
+  await run(process.execPath, ["tests/e2e/ci-auth-resource-regression.mjs"], { env });
+  await run(process.execPath, ["tests/e2e/login-transition-regression.mjs"], { env });
+  await run(process.execPath, ["tests/e2e/room-profile-regression.mjs"], { env });
+  await run(process.execPath, ["tests/e2e/room-archive-regression.mjs"], { env });
+  await run(process.execPath, ["tests/e2e/tactic-layer-regression.mjs"], { env });
+  await run(process.execPath, ["tests/e2e/changelog-regression.mjs"], { env });
 } catch (error) {
   for (const name of ["next.log", "nginx.log", "nginx-error.log"]) {
     console.error((await readFile(join(directory, name), "utf8").catch(() => "")).slice(-8000));
@@ -159,13 +159,6 @@ http {
     }
   } finally {
     await prisma.$disconnect();
-    const output = join(root, ".cache/ci-diagnostics", local ? "local" : "proxy", "server");
-    await mkdir(output, { recursive: true });
-    for (const name of ["next.log", "nginx.log", "nginx-error.log", "nginx-access.log"]) {
-      const value = await readFile(join(directory, name), "utf8").catch(() => "");
-      await writeFile(join(output, name), value.replace(/(password|secret|token|authorization|cookie)[=:][^\s&,]+/gi, "$1=<redacted>")
-        .replace(/mysql:\/\/[^\s]+/g, "mysql://<redacted>"));
-    }
     // Only the mkdtemp-owned test directory is removed.
     await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   }

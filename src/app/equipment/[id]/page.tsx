@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { useParams, usePathname } from "next/navigation";
+import { EquipmentIcon } from "@/web/components/hero/CatalogLayout";
 import { getEquipmentItem } from "@/features/equipment/client/api";
 
 type NumericStat = "atk" | "ap" | "def" | "mdef" | "hp" | "mp" | "cdReduce" | "atkSpeed" | "moveSpeed" | "critRate" | "lifesteal";
@@ -34,114 +36,39 @@ const STATS: { key: NumericStat; label: string; suffix?: string }[] = [
 
 export default function EquipmentDetailPage() {
   const params = useParams();
-  const router = useRouter();
+  const prefix = usePathname().startsWith("/m/") ? "/m" : "";
   const itemId = params.id as string;
   const [item, setItem] = useState<Equipment | null>(null);
   const [loading, setLoading] = useState(true);
-  const [imgError, setImgError] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
+    setFailed(false);
     void getEquipmentItem<Equipment>(itemId, controller.signal)
-      .then(({ data }) => { if (!controller.signal.aborted) setItem(data.error ? null : data); })
-      .catch(() => { if (!controller.signal.aborted) setItem(null); })
+      .then(({ ok, status, data }) => {
+        if (controller.signal.aborted) return;
+        if (!ok && status !== 404) throw new Error("加载装备失败");
+        setItem(ok && !data.error ? data : null);
+      })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [itemId]);
+  }, [itemId, attempt]);
 
-  if (loading) {
-    return (
-      <div className="page-shell page-shell--narrow equipment-detail">
-        <div className="skeleton" style={{ height: 300 }} />
-      </div>
-    );
-  }
-
-  if (!item) {
-    return (
-      <div className="page-shell page-shell--narrow equipment-detail" style={{ textAlign: "center" }}>
-        <p style={{ color: "var(--text-secondary)", fontSize: 16 }}>装备暂不可用</p>
-        <button onClick={() => router.push("/equipment")} className="btn-ghost" style={{ marginTop: 16 }}>
-          返回图鉴
-        </button>
-      </div>
-    );
-  }
-
-  const activeStats = STATS.filter((s) => item[s.key] > 0);
-
-  return (
-    <div className="page-shell page-shell--narrow equipment-detail">
-      <button
-        onClick={() => router.push("/equipment")}
-        className="btn-subtle"
-        style={{ marginBottom: 24, fontSize: 13 }}
-      >
-        ← 返回图鉴
-      </button>
-
-      <div className="equipment-detail-header">
-        <div className="yanwu-equipment-image">
-          {imgError ? (
-            <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 32, color: "var(--text-muted)" }}>
-              {item.name[0]}
-            </div>
-          ) : (
-            <img
-              src={item.imageUrl || `/equipment/images/${item.itemId}.png`}
-              alt={item.name}
-              style={{ width: "100%", height: "100%", objectFit: "cover" }}
-              onError={() => setImgError(true)}
-            />
-          )}
-        </div>
-
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <h1 style={{ fontSize: 24, fontWeight: 700, color: "var(--text)", margin: "0 0 4px" }}>
-            {item.name}
-          </h1>
-          <span style={{ fontSize: 16, fontWeight: 600, color: "var(--gold)" }}>
-            {item.price}
-          </span>
-        </div>
-      </div>
-
-      {activeStats.length > 0 && (
-        <>
-          <h2 style={{ fontSize: 18, fontWeight: 600, color: "var(--text)", margin: "0 0 12px" }}>
-            属性
-          </h2>
-          <div className="yanwu-stat-list">
-            {activeStats.map((s) => (
-              <div key={s.key}>
-                <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>{s.label}</span>
-                <span style={{ fontSize: 14, fontWeight: 600, color: "var(--blue)" }}>
-                  +{item[s.key]}{s.suffix || ""}
-                </span>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-
-      {item.passiveJson && item.passiveJson.length > 0 && (
-        <>
-          <h2 style={{ fontSize: 18, fontWeight: 600, color: "var(--text)", margin: "0 0 12px" }}>
-            被动效果
-          </h2>
-          {item.passiveJson.map((p, i) => (
-            <div key={i} className="yanwu-passive">
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text)" }}>{p.name}</span>
-                {p.unique && <span style={{ fontSize: 12, color: "var(--gold)", padding: "1px 6px", border: "1px solid var(--gold)", borderRadius: 4 }}>唯一</span>}
-              </div>
-              <p style={{ fontSize: 16, color: "var(--text-secondary)", margin: 0, lineHeight: 1.9 }}>
-                {p.desc}
-              </p>
-            </div>
-          ))}
-        </>
-      )}
-    </div>
-  );
+  const stats = item ? STATS.filter(stat => item[stat.key] > 0) : [];
+  return <div className="press-directory page-shell page-shell--medium atlas-item-detail">
+    <Link className="press-link" href={prefix + "/equipment"}>← 返回装备图鉴</Link>
+    {loading ? <p className="press-message" role="status">正在读取装备…</p> :
+      failed ? <div className="press-message" role="alert">装备加载失败<button className="btn-ghost" onClick={() => setAttempt(attempt + 1)}>重新加载</button></div> :
+      !item ? <p className="press-message">装备不存在</p> : <>
+        <header className="atlas-gear-feature"><EquipmentIcon key={item.itemId} id={item.itemId} name={item.name} url={item.imageUrl} />
+          <div><span>装备档案</span><h1>{item.name}</h1></div><p className="atlas-price"><strong>{item.price}</strong><span>金币</span></p>
+        </header>
+        {!!stats.length && <section><h2>属性</h2><dl className="atlas-stat-table">{stats.map(stat => <div key={stat.key}><dt>{stat.label}</dt><dd>+{item[stat.key]}{stat.suffix}</dd></div>)}</dl></section>}
+        {!!item.passiveJson?.length && <section><h2>被动效果</h2>{item.passiveJson.map((effect, index) => <article className="atlas-passive" key={index}><h3>{effect.name}</h3>{effect.unique && <small>唯一被动</small>}<p>{effect.desc}</p></article>)}</section>}
+      </>}
+  </div>;
 }

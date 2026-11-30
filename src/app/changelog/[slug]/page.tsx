@@ -12,20 +12,26 @@ import { createAnnouncementDetailApiPath } from "@/features/announcements/client
 
 export default function ChangelogDetailPage() {
   const { slug } = useParams<{ slug: string }>();
-  const pathname = usePathname();
-  const prefix = pathname === "/m" || pathname.startsWith("/m/") ? "/m" : "";
+  const prefix = usePathname().startsWith("/m/") ? "/m" : "";
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
   const [mdContent, setMdContent] = useState("");
   const [loading, setLoading] = useState(true);
   const [activeId, setActiveId] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
+    setFailed(false);
     void apiRequest<{ content?: string; error?: string }>(createAnnouncementDetailApiPath(slug), { signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) setMdContent(data.error ? "" : data.content || ""); })
-      .catch(() => { if (!controller.signal.aborted) setMdContent(""); })
+      .then(({ ok, data }) => {
+        if (!ok || data.error) throw new Error("无法读取更新");
+        if (!controller.signal.aborted) setMdContent(data.content || "");
+      })
+      .catch(() => { if (!controller.signal.aborted) { setFailed(true); setMdContent(""); } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [slug]);
+  }, [slug, attempt]);
 
   const toc = useMemo(() => extractMarkdownHeadings(mdContent, true), [mdContent]);
   const title = mdContent.match(/^#\s+(.+)$/m)?.[1] || slug;
@@ -45,47 +51,16 @@ export default function ChangelogDetailPage() {
     return () => observer.disconnect();
   }, [toc]);
 
-  return (
-    <div className="page-shell page-shell--medium doc-layout">
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <Link href={`${prefix}/changelog`} className="arena-text-link">
-          ← 返回更新目录
-        </Link>
-
-        {loading ? (
-          <div className="yanwu-feedback" role="status" aria-label="正在加载公告">
-            <div className="skeleton" style={{ height: 24, width: "60%", marginBottom: 12 }} />
-            <div className="skeleton" style={{ height: 14, width: "30%", marginBottom: 24 }} />
-            <div className="skeleton" style={{ height: 300 }} />
-          </div>
-        ) : !mdContent ? <div className="yanwu-feedback" role="status"><h1>公告暂不可用</h1><p>暂时无法读取这篇公告，请返回目录选择其他内容。</p></div> : (
-          <article className="yanwu-document">
-            <h1>{title}</h1>
-            {date && <span className="badge badge-muted">{date}</span>}
-            <div style={{ marginTop: 20 }}>
-              <MarkdownContent content={mdContent} skipFirstHeading skipLeadingMetadata />
-            </div>
-          </article>
-        )}
-      </div>
-
-      {toc.length > 0 && (
-        <nav className="doc-sidebar yanwu-toc" aria-label="文章目录">
-          <div className="yanwu-toc-title">本篇目录</div>
-          <div className="yanwu-toc-links">
-            {toc.map((item) => (
-              <a
-                key={item.id}
-                href={`#${item.id}`}
-                aria-current={activeId === item.id ? "location" : undefined}
-                style={{ paddingLeft: item.level === 3 ? 12 : 0 }}
-              >
-                {item.text}
-              </a>
-            ))}
-          </div>
-        </nav>
-      )}
-    </div>
-  );
+  return <div className="press-document page-shell page-shell--wide">
+    <nav aria-label="更新日志导航"><Link href={prefix + "/changelog"} className="press-link">← 更新日志</Link></nav>
+    {loading ? <p className="press-message" role="status">正在读取更新…</p> :
+      failed ? <div className="press-message" role="alert">无法读取这篇更新<button className="btn-ghost" onClick={() => setAttempt(attempt + 1)}>重新加载</button></div> :
+      <div className="press-reading-layout"><article>
+        <header className="press-article-head"><h1>{title}</h1>{date && <time>{date}</time>}</header>
+        <div className="press-reading"><MarkdownContent content={mdContent} skipFirstHeading skipLeadingMetadata /></div>
+      </article>
+      {!!toc.length && <nav className="press-toc" aria-label="文章目录"><h2>目录</h2>{toc.map(item =>
+        <a key={item.id} href={`#${item.id}`} aria-current={activeId === item.id ? "location" : undefined} data-level={item.level}>{item.text}</a>)}</nav>}
+      </div>}
+  </div>;
 }

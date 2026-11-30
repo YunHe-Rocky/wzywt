@@ -18,7 +18,7 @@ function isProtectedPath(path: string): boolean {
   return PROTECTED_PREFIXES.some((p) => matchesPath(path, p));
 }
 const PUBLIC_API = ["/api/health", "/api/auth", "/api/official-news", "/api/announcements", "/api/changelog", "/api/tournaments/public", "/api/heroes", "/api/equipment", "/api/resources"];
-const STATIC_PREFIXES = ["/_next", "/public", "/art"];
+const STATIC_PREFIXES = ["/_next", "/public", "/art", "/fonts"];
 const STATIC_FILES = new Set(["/favicon.ico", "/robots.txt", "/sitemap.xml"]);
 const SESSION_COOKIE = "wzyt_session";
 
@@ -133,8 +133,5 @@ export function middleware(req: NextRequest) {
 
 export const config = {
   runtime: "nodejs",
-  // This exact collection endpoint authenticates GET in listCombatPosts and
-  // POST with requireAuth. Let uploads reach its streaming parser directly:
-  // Next's middleware body clone truncates at 10 MiB and buffers in memory.
-  matcher: ["/((?!api/combat-posts/?$|_next/static|_next/image|favicon.ico|.*\\.(?:ico|png|jpg|jpeg|webp|avif|svg|css|js)).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:ico|png|jpg|jpeg|webp|avif|svg|css|js)).*)"],
 };

@@ -31,6 +31,8 @@ export const listTournaments = (cursors: { tournaments?: number | null; publicTo
   return apiRequest(`/api/tournaments${params.size ? `?${params}` : ""}`);
 };
 
+export const listPublicRooms = (signal: AbortSignal) => apiRequest<TournamentResponse>("/api/tournaments/public", { signal });
+
 export const createTournament = (body: {
   name: string;
   deadline: string;

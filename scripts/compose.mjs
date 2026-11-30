@@ -1,100 +1,76 @@
-import { acquireComposeLock } from "./compose-lock.mjs";
-import { sourceIdentity } from "./source-identity.mjs";
-import { fileSha256 } from "./backup-integrity.mjs";
-import { parseSelectedEnv } from "./deploy-env.mjs";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { assertDockerConfigPath, composeConfigReadEnvironment, createComposeEnvironment, emptyComposeEnvFile, loadDockerConfig, migrateDockerConfig, parseComposeEnvironment, withComposeInput } from "./compose/compose-config.mjs";
+import { fileDigest, cleanupTarget } from "./compose/compose-clean-test-data.mjs";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync,
-  statSync, writeFileSync,
+  rmdirSync, statSync, writeFileSync,
 } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { verifyPublicEntry } from "./public-entry-smoke.mjs";
+import { verifyPublicEntry } from "./deployment/public-entry-smoke.mjs";
+import { assertProxyConfiguration } from "../src/lib/request-ip.ts";
 import { resolveDeploymentEntry, resolveOcrEndpoint } from "../src/lib/public-origin.ts";
-import { assertRcloneMount, prepareStorage, resolveStorage, validateStorageModel } from "./compose-storage.mjs";
-import { resolveServices } from "./compose-services.mjs";
+import { assertRcloneMount, prepareStorage, resolveStorage, validateStorageModel } from "./compose/compose-storage.mjs";
+import { resolveServices } from "./compose/compose-services.mjs";
 import { databaseUrl } from "../docker/runtime-env.mjs";
 import { readResourceSettings } from "../src/core/resource-settings.ts";
-import { capacityPlan, assertLiveLimits } from "./compose-capacity.mjs";
-import { composeRuntime, serializeRuntime, parseComposeModel } from "./compose-runtime.mjs";
-import { composeEnvironment, initializeComposeEnv, readSharedComposeEnv } from "./compose-env.mjs";
-import { exportNative } from "./native-migration-export.mjs";
-import { verifyNativeBackup } from "./native-migration-bundle.mjs";
-import { importNativeBackup } from "./compose-native-import.mjs";
-import { applyDockerCleanup, applyFileCleanup, cleanupSettings, markBackupState, markDeploymentImages, planDockerCleanup,
-  planFileCleanup, recordDeploymentImages, reportCleanup, writeCleanupReport } from "./deployment-cleanup.mjs";
+import { capacityPlan, assertLiveLimits } from "./compose/compose-capacity.mjs";
+import { composeRuntime, serializeRuntime, parseComposeModel } from "./compose/compose-runtime.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const actions = new Set(["init", "check", "build", "export-native", "import-native", "up", "update", "status", "logs", "down", "backup", "sync-heroes", "cleanup"]);
+const actions = new Set(["init", "migrate-config", "check", "up", "update", "status", "logs", "down", "backup", "sync-heroes", "clean-test-data"]);
 const services = new Set(["mysql", "mysql-client", "redis", "web", "cron", "ocr", "migrate", "storage-init"]);
 const help = `Usage: node scripts/compose.mjs <command> [options]
 
-  init          Generate .env.docker; reuse shared .env secrets or generate missing ones.
+  init          Generate .env with random credentials; never overwrite it.
+  migrate-config  Convert a legacy .env.docker with --from PATH, preserving credentials and the original file.
   check         Validate Docker, Compose, credentials and service configuration.
-  build         Validate and build images without starting or stopping services.
-  export-native Export a stopped native installation to a verified migration backup.
-  import-native Import that backup into empty Docker storage; keep Web/Cron stopped.
   up / update   Build, pause writers, back up SQL/media/crawler files, migrate and start.
   status        Show service status.
   logs [name]   Follow the last 100 log lines (Ctrl+C to exit).
   down          Stop the stack; preserve all volumes and backups.
   backup        Pause writers, back up SQL/media/crawler files, then resume containers.
   sync-heroes   Run the independent hero synchronization job.
-  cleanup       Preview old project backups/images; add --apply to reclaim them.
+  clean-test-data  Preview test records inside the deployed network; --apply pauses writers and backs up before cleanup.
 
-Options: --env-file PATH, --backup-dir PATH, --ocr; cleanup: --apply
-export-native: --source-root PATH, --source-env PATH, --source-media PATH,
-               --source-avatars PATH, --backup-dir PATH, --writers-stopped
-import-native: --from-backup PATH (verified export-native backup only)
-Defaults: .env.docker; COMPOSE_BACKUP_DIR or the storage-mode backup directory;
-Shared application settings inherit the optional project-root .env (not .env.local).
-Priority: process environment > selected Docker env file > shared .env > defaults.
-An explicit empty Docker value clears inheritance. Native DB/Redis connections and host paths are not inherited.
+Options: --env-file PATH, --backup-dir PATH, --ocr; clean-test-data accepts --dry-run (default) or --apply
+Defaults: .env; COMPOSE_BACKUP_DIR or the storage-mode backup directory;
 MYSQL_MODE=container|external, OCR_MODE=off|container|external select services.
 STORAGE_MODE=rclone selects compose.oss.yaml automatically. Legacy --ocr works.
-Node >=24, Docker Engine and Compose >=2.20 are required. Host npm dependencies,
+Node >=24, Docker Engine and Compose >=2.28 are required. Host npm dependencies,
 Git, MySQL and Redis are unnecessary when using container services.
 Failed migration/activation leaves writers stopped for recovery; no schema rollback
 or volume deletion is attempted. Backups contain private data: retain them safely.
 `;
 
 export function parseArguments(args) {
-  const options = { action: args[0] || "help", envFile: ".env.docker", backupDir: undefined, ocr: false };
+  const options = { action: args[0] || "help", envFile: ".env", backupDir: undefined, ocr: false };
   if (["help", "--help", "-h"].includes(options.action)) return { ...options, action: "help" };
   if (!actions.has(options.action)) throw new Error(`Unknown command: ${options.action}`);
   for (let index = 1; index < args.length; index += 1) {
     const arg = args[index];
-    if (options.action === "export-native" && ["--env-file", "--ocr"].includes(arg)) {
-      throw new Error("export-native reads the native --source-env, not Docker --env-file or --ocr settings");
+    if (["--apply", "--dry-run"].includes(arg) && options.action === "clean-test-data") {
+      if (options.cleanupMode) throw new Error("Choose one cleanup mode: --dry-run or --apply");
+      options.cleanupMode = arg;
     }
-    if (arg === "--writers-stopped" && options.action === "export-native") options.writersStopped = true;
-    else if (["--source-root", "--source-env", "--source-media", "--source-avatars"].includes(arg) && options.action === "export-native") {
-      const value = args[++index];
-      if (!value || value.startsWith("--")) throw new Error(`${arg} requires a path`);
-      const key = { "--source-root": "sourceRoot", "--source-env": "sourceEnv", "--source-media": "sourceMedia", "--source-avatars": "sourceAvatars" }[arg];
-      options[key] = value;
-    } else if (arg === "--from-backup" && options.action === "import-native") {
-      const value = args[++index];
-      if (!value || value.startsWith("--")) throw new Error(`${arg} requires a path`);
-      options.fromBackup = value;
-    } else if (arg === "--apply" && options.action === "cleanup") options.apply = true;
     else if (arg === "--ocr") options.ocr = true;
-    else if (arg === "--env-file" || arg === "--backup-dir") {
+    else if (arg === "--env-file" || arg === "--backup-dir" || (arg === "--from" && options.action === "migrate-config")) {
       const value = args[++index];
       if (!value || value.startsWith("--")) throw new Error(`${arg} requires a path`);
-      options[arg === "--env-file" ? "envFile" : "backupDir"] = value;
+      options[arg === "--env-file" ? "envFile" : arg === "--from" ? "from" : "backupDir"] = value;
     } else if (options.action === "logs" && services.has(arg) && !options.service) options.service = arg;
     else throw new Error(`Unknown argument: ${arg}`);
   }
-  if (options.action === "import-native" && !options.fromBackup) throw new Error("import-native requires --from-backup PATH");
-  if (options.action === "export-native" && (!options.backupDir || !options.writersStopped)) {
-    throw new Error("export-native requires --backup-dir PATH and --writers-stopped after stopping the native Web/Cron writers");
-  }
+  if (options.action === "migrate-config" && !options.from) throw new Error("migrate-config requires --from PATH to the existing .env.docker");
   return options;
 }
 
 export function runDocker(args, options = {}) {
+  return withComposeInput(args, options, runDockerCommand);
+}
+
+function runDockerCommand(args, options) {
   let outputFd;
   try {
     if (options.outputFile) outputFd = openSync(options.outputFile, "wx", 0o600);
@@ -133,6 +109,7 @@ function requireSecret(value, name, minLength) {
 export function validateModel(model, ocr, mysqlMode = "container") {
   const web = model.services?.web?.environment || {};
   readResourceSettings(web);
+  assertProxyConfiguration(web);
   const mysql = mysqlMode === "container" ? model.services?.mysql?.environment || {} : web;
   if (mysqlMode === "container") {
     requireSecret(mysql.MYSQL_PASSWORD, "MYSQL_PASSWORD", 16);
@@ -180,58 +157,72 @@ function parseContainerStates(output) {
 }
 
 export function createManager({ root = repoRoot, run = runDocker, log = console.log, verifyEntry = verifyPublicEntry,
-  environment: processEnvironment = process.env, checkMount = assertRcloneMount, prepare = prepareStorage } = {}) {
+  environment = process.env, checkMount = assertRcloneMount, prepare = prepareStorage } = {}) {
   const docker = (args, options = {}) => run(args, { cwd: root, ...options });
   return async function manage(options) {
     if (options.action === "help") { log(help); return; }
-    if (options.action === "export-native") {
-      await exportNative({ root, ...options }, { log });
+    const configFile = resolve(root, options.envFile || ".env");
+    assertDockerConfigPath(configFile, root);
+    if (options.action === "migrate-config") {
+      const from = resolve(root, options.from);
+      migrateDockerConfig(from, configFile);
+      log(`[compose] Migrated ${from} to ${configFile}; existing values and the original file were preserved. Review the config, then run check.`);
       return;
     }
-    const nativeDirectory = options.action === "import-native" ? resolve(root, options.fromBackup) : undefined;
-    const nativeBundle = nativeDirectory ? await verifyNativeBackup(nativeDirectory) : undefined;
-    const envFile = resolve(root, options.envFile);
     if (options.action === "init") {
-      if (existsSync(envFile)) throw new Error(`${envFile} already exists; credentials were preserved.`);
-      const template = readFileSync(resolve(root, ".env.docker.example"), "utf8");
-      const content = initializeComposeEnv(template, readSharedComposeEnv(root), { ocr: options.ocr });
-      try { writeFileSync(envFile, content, { flag: "wx", mode: 0o600 }); }
+      if (existsSync(configFile)) throw new Error(`${configFile} already exists; credentials were preserved.`);
+      if (existsSync(resolve(root, ".env.docker"))) throw new Error("Legacy .env.docker exists; use migrate-config --from .env.docker to preserve existing credentials instead of generating new ones.");
+      const template = readFileSync(resolve(root, ".env.example"), "utf8");
+      let content = template.replace(/__GENERATE_[A-Z_]+__/g, () => randomBytes(32).toString("hex"));
+      if (options.ocr) content = content.replace(/^OCR_MODE=.*$/m, "OCR_MODE=container")
+        .replace(/^MATCH_OCR_ENDPOINT=.*$/m, "MATCH_OCR_ENDPOINT=http://ocr:8010/recognize");
+      try { writeFileSync(configFile, content, { flag: "wx", mode: 0o600 }); }
       catch (error) {
-        if (error.code === "EEXIST") throw new Error(`${envFile} already exists; credentials were preserved.`);
+        if (error.code === "EEXIST") throw new Error(`${configFile} already exists; credentials were preserved.`);
         throw error;
       }
-      log(`[compose] Created ${envFile}. Shared settings inherit ${resolve(root, ".env")} when present. Set PUBLIC_ORIGIN to the PC's LAN address for phone access.`);
+      log(`[compose] Created ${configFile}. Set PUBLIC_ORIGIN to the PC's LAN address for phone access.`);
       return;
     }
-    if (!existsSync(envFile)) throw new Error(`${envFile} is missing; run: node scripts/compose.mjs init`);
-    const content = readFileSync(envFile, "utf8");
-    const maintenance = ["down", "status", "logs", "cleanup"].includes(options.action);
-    const environment = maintenance ? processEnvironment : composeEnvironment(root, content, processEnvironment);
-    const storage = resolveStorage(content, root, { environment, backupDir: options.backupDir });
+    if (!existsSync(configFile)) throw new Error(`${configFile} is missing; run init for a new installation or migrate-config --from .env.docker for an existing deployment.`);
+    const declared = loadDockerConfig(configFile);
+    const version = docker(["compose", "version", "--short"], { capture: true }).trim().match(/^v?(\d+)\.(\d+)(?:\.(\d+))?/);
+    if (!version || Number(version[1]) < 2 || (Number(version[1]) === 2 && Number(version[2]) < 28)) {
+      throw new Error("Docker Compose >=2.28 is required to resolve the shared environment with config --environment.");
+    }
+    if (Number(version[1]) === 2 && Number(version[2]) === 30 && Number(version[3] || 0) === 0) {
+      throw new Error("Docker Compose 2.30.0 has known stdin/anchor regressions; use 2.30.1 or newer before deployment.");
+    }
+    docker(["info", "--format", "{{.ServerVersion}}"], { capture: true });
+    // Ask the same Compose parser used by native startup to resolve dollars,
+    // quotes and references. Capture output because it contains credentials.
+    const resolved = docker(["compose", "--project-directory", root, "--env-file", configFile,
+      "-f", resolve(root, "compose.yaml"), "config", "--environment"], {
+      capture: true, environment: composeConfigReadEnvironment(declared, environment),
+    });
+    const config = parseComposeEnvironment(resolved, declared);
+    const storage = resolveStorage(config, root, { backupDir: options.backupDir });
+    const maintenance = ["down", "status", "logs"].includes(options.action);
     // Inspect/stop the existing project even while connection settings are being
     // corrected; these commands never start services or use their endpoints.
-    const selected = maintenance ? resolveServices("", { environment: {} })
-      : resolveServices(content, { environment, ocr: options.ocr });
+    const selected = maintenance ? resolveServices({}) : resolveServices(config, { ocr: options.ocr });
     const withOcr = selected.ocr === "container";
-    const deployingAction = ["up", "update", "build", "import-native"].includes(options.action);
-    const identity = deployingAction ? sourceIdentity(root) : undefined;
-    const releaseEnvironment = identity ? { ...environment, APP_RELEASE_ID: `${Date.now()}-${identity.sourceSha256.slice(0, 12)}-${randomUUID().slice(0, 8)}` } : environment;
-    const runtimeInput = maintenance ? undefined : serializeRuntime(composeRuntime(content, { environment: releaseEnvironment, selected, storage }));
-    const composeArgs = ["compose", "--project-directory", root, "--env-file", envFile, "-f", resolve(root, "compose.yaml")];
+    const runtimeModel = maintenance ? undefined : composeRuntime(config, { selected, storage });
+    // The inspectable cleanup job does not use --rm, which is otherwise the
+    // Compose run option that overrides a service's restart policy.
+    // Recovery uses --no-recreate, preserving the original Web container policy.
+    if (options.action === "clean-test-data") runtimeModel.services.web.restart = "no";
+    const runtimeInput = runtimeModel ? serializeRuntime(runtimeModel) : undefined;
+    const composeArgs = ["compose", "--project-directory", root, "--env-file", emptyComposeEnvFile, "-f", resolve(root, "compose.yaml")];
     if (storage.mode === "rclone") composeArgs.push("-f", resolve(root, "compose.oss.yaml"));
     if (runtimeInput !== undefined) composeArgs.push("-f", "-");
     // Maintenance commands also see/stop optional containers started earlier.
-    if (selected.mysql === "container" || maintenance) composeArgs.push("--profile", "mysql");
-    if (withOcr || maintenance) composeArgs.push("--profile", "ocr");
+    if (selected.mysql === "container" || maintenance) composeArgs.push("--profile", "mysql-container");
+    if (withOcr || maintenance) composeArgs.push("--profile", "ocr-container");
     const compose = (args, execution = {}) => docker([...composeArgs, ...args], {
       input: runtimeInput,
-      environment: { ...process.env, ...releaseEnvironment, ...storage.environment, ...selected.environment, WZYWT_COMPOSE_MANAGED: "1" }, ...execution,
+      environment: createComposeEnvironment({ ...config, ...storage.environment }, environment), ...execution,
     });
-    const version = docker(["compose", "version", "--short"], { capture: true }).trim().match(/^v?(\d+)\.(\d+)/);
-    if (!version || Number(version[1]) < 2 || (Number(version[1]) === 2 && Number(version[2]) < 20)) {
-      throw new Error("Docker Compose >=2.20 is required for health-gated startup.");
-    }
-    docker(["info", "--format", "{{.ServerVersion}}"], { capture: true });
     // status/logs/down remain usable even if edited credentials need correction.
     compose(["config", "--quiet"], { capture: true });
     if (options.action === "status") { compose(["ps", "--all"]); return; }
@@ -248,113 +239,81 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
       }
     }
 
-    let releaseLock;
+    const lockDir = resolve(root, ".cache", "compose-deploy.lock");
+    let locked = false;
     try {
       if (options.action !== "check") {
-        const daemon = docker(["info", "--format", "{{.ID}}"], { capture: true }).trim();
-        const values = parseSelectedEnv(content, ["COMPOSE_PROJECT_NAME"]);
-        const project = environment.COMPOSE_PROJECT_NAME || values.get("COMPOSE_PROJECT_NAME") || "wzywt";
-        releaseLock = acquireComposeLock(daemon, project, options.action);
+        mkdirSync(dirname(lockDir), { recursive: true });
+        try { mkdirSync(lockDir); }
+        catch (error) {
+          if (error.code === "EEXIST") throw new Error(`Another operation holds ${lockDir}. If its process has exited, remove that empty lock directory and retry.`);
+          throw error;
+        }
+        locked = true;
       }
       if (options.action === "down") { compose(["down"]); return; }
-      const cleanup = (project, apply) => {
-        checkMount(storage);
-        const settings = cleanupSettings(content, environment);
-        const files = planFileCleanup({ backupRoot: storage.backupPath, settings });
-        const images = planDockerCleanup({ root, project, docker, settings });
-        const plan = { generatedAt: files.generatedAt, entries: [...files.entries, ...images.entries], reclaimableBytes: files.reclaimableBytes + images.reclaimableBytes };
-        reportCleanup(plan, { apply, log });
-        log("[cleanup] Persistent volumes, business media, native migration evidence and shared BuildKit cache are protected. Image sizes include shared layers; actual reclaimed disk space may be smaller.");
-        if (apply) {
-          const report = writeCleanupReport(resolve(root, ".cache/cleanup-reports"), plan, false);
-          log(`[cleanup] Report: ${report}`);
-          applyFileCleanup(files, { beforeMutation: () => checkMount(storage) });
-          applyDockerCleanup(images, docker);
-          writeFileSync(report, JSON.stringify({ ...plan, applied: true }, null, 2) + "\n", { mode: 0o600 });
-        }
-      };
-      if (options.action === "cleanup") {
-        const values = parseSelectedEnv(content, ["COMPOSE_PROJECT_NAME"]);
-        cleanup(environment.COMPOSE_PROJECT_NAME || values.get("COMPOSE_PROJECT_NAME") || "wzywt", Boolean(options.apply));
-        return;
-      }
       // Include one-shot tools in the model without enabling them for startup.
       const model = parseComposeModel(compose(["--profile", "tools", "config", "--format", "json"], { capture: true }));
       validateModel(model, withOcr, selected.mysql);
       validateStorageModel(model, storage);
-      const verifyDataServices = (containers = parseContainerStates(compose(["ps", "--all", "--format", "json"], { capture: true }))) => {
-        for (const name of ["redis", ...(selected.mysql === "container" ? ["mysql"] : [])]) {
-          const container = containers.find(row => row.Service === name && row.State === "running");
-          if (!container?.ID) throw new Error(`Cannot verify the running ${name} container limits; no application data was written.`);
-          const actual = JSON.parse(docker(["inspect", container.ID, "--format", "{{json .HostConfig}}"], { capture: true }));
-          assertLiveLimits(name, model.services[name], actual);
-        }
-      };
-      if (["check", "build", "import-native", "up", "update", "sync-heroes"].includes(options.action)) {
+      if (["check", "up", "update", "sync-heroes"].includes(options.action)) {
         const daemonBytes = Number(docker(["info", "--format", "{{.MemTotal}}"], { capture: true }).trim());
-        const plan = capacityPlan(model, selected, daemonBytes, { action: options.action, content, environment });
-        log(`[compose] Project memory: ${Math.ceil(plan.projectBytes / 1_048_576)} MiB / ${Math.floor(plan.projectBudgetBytes / 1_048_576)} MiB (${plan.projectPercent}% of daemon). Total capacity plan including reserve: ${Math.ceil(plan.plannedBytes / 1_048_576)} MiB / ${Math.floor(plan.daemonBytes / 1_048_576)} MiB.`);
+        const plan = capacityPlan(model, selected, daemonBytes, { action: options.action, config });
+        log(`[compose] Memory budget: ${Math.ceil(plan.plannedBytes / 1_048_576)} MiB / ${Math.floor(plan.daemonBytes / 1_048_576)} MiB (including reserve and one-shot work).`);
       }
       log(`[compose] Services: MySQL=${selected.mysql}, OCR=${selected.ocr}.`);
       if (options.action === "check") { log("[compose] Docker, Compose and configuration checks passed."); return; }
-      if (options.action === "build") {
-        cleanup(model.name, true);
-        recordDeploymentImages(root, model.name, releaseEnvironment.APP_RELEASE_ID, [...new Set(["web", "cron", "migrate", ...(withOcr ? ["ocr"] : [])].map(name => model.services[name]?.image).filter(Boolean))]);
-        compose(["build", "web", "cron", "migrate", "storage-init", ...(withOcr ? ["ocr"] : [])]);
-        markDeploymentImages(root, releaseEnvironment.APP_RELEASE_ID, "built");
-        log("[compose] Images built; no services were started or stopped.");
-        return;
-      }
-      if (options.action === "import-native") {
-        const host = docker(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { capture: true }).trim();
-        if (!/^(unix:\/\/|npipe:\/\/)/.test(environment.DOCKER_HOST || host)) {
-          throw new Error("import-native requires the local Docker Engine where the backup directory is accessible.");
-        }
-        importNativeBackup({ root, directory: nativeDirectory, bundle: nativeBundle, model, selected, storage,
-          compose, checkMount, prepare, verifyDataServices, log });
-        return;
-      }
       if (options.action === "sync-heroes") {
         prepare(storage);
         compose(["run", "--rm", "--no-deps", "storage-init"]);
-        compose(["run", "--rm", "--no-deps", "-T", "--entrypoint", "node", "cron", "docker/native-migration.mjs", "guard"]);
         compose(["run", "--rm", "--no-deps", "cron", "sync-heroes"]);
         return;
       }
       const deploying = options.action === "up" || options.action === "update";
-      let candidateImages = [];
       if (deploying) {
-        cleanup(model.name, true);
-        recordDeploymentImages(root, model.name, releaseEnvironment.APP_RELEASE_ID, [...new Set(["web", "cron", "migrate", ...(withOcr ? ["ocr"] : [])].map(name => model.services[name]?.image).filter(Boolean))]);
         compose(["build", "web", "cron", "migrate", "storage-init", ...(withOcr ? ["ocr"] : [])]);
-        candidateImages = [...new Set(["web", "cron", "migrate"].map(name => model.services[name]?.image).filter(Boolean))]
-          .map(image => ({ reference: image, id: docker(["image", "inspect", image, "--format", "{{.Id}}"], { capture: true }).trim() }));
         prepare(storage);
         // Datastore upgrades are a separate maintenance operation after backup.
         compose(["up", "-d", "--no-recreate", "--wait", "--wait-timeout", "180", ...(selected.mysql === "container" ? ["mysql"] : []), "redis"]);
         compose(["run", "--rm", "--no-deps", "storage-init"]);
-        compose(["run", "--rm", "--no-deps", "-T", "--entrypoint", "node", "cron", "docker/native-migration.mjs", "guard"]);
       }
       const containers = parseContainerStates(compose(["ps", "--all", "--format", "json"], { capture: true }));
-      if (deploying) verifyDataServices(containers);
+      if (deploying) for (const name of ["redis", ...(selected.mysql === "container" ? ["mysql"] : [])]) {
+        const container = containers.find(row => row.Service === name && row.State === "running");
+        if (!container?.ID) throw new Error(`Cannot verify the running ${name} container limits; writers were not stopped.`);
+        const actual = JSON.parse(docker(["inspect", container.ID, "--format", "{{json .HostConfig}}"], { capture: true }));
+        assertLiveLimits(name, model.services[name], actual);
+      }
       if (selected.mysql === "container" && !containers.some(({ Service, State }) => Service === "mysql" && State === "running")) {
         throw new Error("MySQL is not running; start the stack before requesting a backup.");
       }
-      // Prove external connectivity from the container network before stopping
-      // writers. No host tools/root credentials or server lifecycle operations.
-      if (selected.mysql === "external") {
-        compose(["run", "--rm", "--no-deps", "-T", "mysql-client",
-          'exec mysql --protocol=TCP --connect-timeout=5 -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" "$MYSQL_DATABASE" -Nse "SELECT 1"']);
-      }
+      // Probe the selected application connection before downtime. Backup,
+      // migration and cleanup must target the same database, even if the MySQL
+      // container still has older initialization environment variables.
+      compose(["run", "--rm", "--no-deps", "-T", "mysql-client",
+        'exec mysql --protocol=TCP --connect-timeout=5 -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" "$MYSQL_DATABASE" -Nse "SELECT 1"']);
       if (deploying && selected.ocr === "external") {
         compose(["run", "--rm", "--no-deps", "-T", "--entrypoint", "node", "web", "docker/probe-ocr.mjs"]);
       }
-      const previousImages = containers.filter(row => row.ID).map(row => ({ id: row.ID, service: row.Service,
-        imageId: docker(["inspect", row.ID, "--format", "{{.Image}}"], { capture: true }).trim() }));
+      const cleaning = options.action === "clean-test-data";
+      if (cleaning) {
+        try { compose(["run", "--rm", "--no-deps", "-T", "--entrypoint", "node", "web", "scripts/compose/compose-clean-test-data.mjs", "--check"]); }
+        catch { throw new Error("Cleanup image preflight failed; deploy the current application image with its cleanup helper and verify its configuration first. Writers were not stopped."); }
+        if (options.cleanupMode !== "--apply") {
+          compose(["run", "--rm", "--no-deps", "-T", "--entrypoint", "node", "web", "scripts/compose/compose-clean-test-data.mjs", "--dry-run"]);
+          log("[compose] Test-data preview completed; no writers were stopped and no records were deleted.");
+          return;
+        }
+        const host = docker(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { capture: true }).trim();
+        const endpoint = environment.DOCKER_HOST || host;
+        if (!endpoint.startsWith("unix://") && !endpoint.startsWith("npipe://")) throw new Error("Test-data cleanup requires a local Docker Engine/Desktop so the backup bind path refers to this host.");
+      }
       const writerServices = ["web", "cron"].filter((service) => containers.some(({ Service }) => Service === service));
       const writers = writerServices.filter((service) => containers.some(({ Service, State }) => Service === service && ["running", "restarting"].includes(State)));
       let stopped = false;
       let migrationStarted = false;
+      let cleanupStarted = false;
+      let cleanupState;
       let backupDir;
       try {
         checkMount(storage);
@@ -374,8 +333,11 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
           if (statSync(partial).size === 0) throw new Error(`Backup ${name} is empty; migration was not started.`);
           renameSync(partial, resolve(backupDir, name));
         };
-        save("database.sql", selected.mysql === "container"
-          ? ["exec", "-T", "mysql", "sh", "-ec", 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysqldump -uroot --single-transaction --quick --skip-lock-tables --set-gtid-purged=OFF --no-tablespaces --routines --triggers --events --databases "$MYSQL_DATABASE"']
+        // Keep routine-export privileges inside the database container. The
+        // selected database is a separate shell argument, never its old env value.
+        save("database.sql", selected.mysql === "container" && !cleaning
+          ? ["exec", "-T", "mysql", "sh", "-ec", 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysqldump -uroot --single-transaction --quick --skip-lock-tables --set-gtid-purged=OFF --no-tablespaces --routines --triggers --events --databases "$1"',
+            "wzywt-dump", model.services.web.environment.MYSQL_DATABASE]
           : ["run", "--rm", "--no-deps", "-T", "mysql-client", 'exec mysqldump --protocol=TCP --connect-timeout=5 -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" --single-transaction --quick --skip-lock-tables --set-gtid-purged=OFF --no-tablespaces --routines --triggers --events --databases "$MYSQL_DATABASE"']);
         save("media.tar.gz", ["run", "--rm", "--no-deps", "-T", "--entrypoint", "tar", "web", "-C", "/app/data/media", "-czf", "-", "."]);
         save("hero-assets.tar.gz", ["run", "--rm", "--no-deps", "-T", "--entrypoint", "tar", "web", "-C", "/app/public/heroes", "-czf", "-", "images", "skins"]);
@@ -383,42 +345,54 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
         writeFileSync(resolve(backupDir, "manifest.json"), JSON.stringify({
           complete: true, createdAt: new Date().toISOString(), project: model.name,
           files: ["database.sql", "media.tar.gz", "hero-assets.tar.gz"],
-          sha256: Object.fromEntries(["database.sql", "media.tar.gz", "hero-assets.tar.gz"].map(name => [name, fileSha256(resolve(backupDir, name))])),
-          candidateSource: identity,
-          candidateReleaseId: model.services.web.environment.APP_RELEASE_ID,
-          previousContainers: previousImages,
-          candidateImages,
-          restoreVerified: false,
           storageMode: storage.mode,
           mysqlMode: selected.mysql,
           remoteUploadVerified: false,
-          note: "SQL, uploads/avatars and crawler hero/skin files. Complete means written to the filesystem; rclone remote upload is not verified. Keep the matching Docker env file and project-root .env (if used) separately.",
+          note: "SQL, uploads/avatars and crawler hero/skin files. Complete means written to the filesystem; rclone remote upload is not verified. Keep the matching .env separately.",
         }, null, 2), { flag: "wx", mode: 0o600 });
         log(`[compose] Backup completed: ${backupDir}`);
-        markBackupState(backupDir, deploying ? "pending" : "backup", model.services.web.environment.APP_RELEASE_ID);
         if (storage.mode === "rclone") log("[compose] Backup is written to the mounted filesystem; verify rclone upload completion separately.");
+        if (cleaning) {
+          writeFileSync(resolve(backupDir, "cleanup-meta.json"), JSON.stringify({
+            version: 1, target: cleanupTarget(model.services.web.environment), sqlSha256: fileDigest(resolve(backupDir, "database.sql")),
+          }, null, 2), { flag: "wx", mode: 0o600 });
+          cleanupState = {
+            version: 1, status: "running", maintenanceContainer: model.name + "-test-cleanup-" + randomUUID().slice(0, 8),
+            resumeContainerIds: containers.filter(row => writers.includes(row.Service) && ["running", "restarting"].includes(row.State)).map(row => row.ID),
+            resumeServices: writers, backupDir, startedAt: new Date().toISOString(),
+          };
+          writeFileSync(resolve(backupDir, "cleanup-state.json"), JSON.stringify(cleanupState, null, 2), { flag: "wx", mode: 0o600 });
+          log("[compose] Maintenance container: " + cleanupState.maintenanceContainer + "; state: " + resolve(backupDir, "cleanup-state.json"));
+          cleanupStarted = true;
+          // Short-lived maintenance task needs to read a host-owned 0700 backup
+          // and node-owned media. The long-running Web/Cron users stay unchanged.
+          compose(["run", "--no-deps", "-T", "--name", cleanupState.maintenanceContainer, "--user", "0:0", "--cap-add", "DAC_OVERRIDE", "--cap-add", "CHOWN",
+            "--volume", backupDir + ":/cleanup-backup", "--entrypoint", "node",
+            "web", "scripts/compose/compose-clean-test-data.mjs", "--apply"]);
+          cleanupStarted = false;
+          cleanupState.status = "completed";
+          writeFileSync(resolve(backupDir, "cleanup-state.json"), JSON.stringify(cleanupState, null, 2), { mode: 0o600 });
+          try { docker(["rm", cleanupState.maintenanceContainer], { capture: true }); }
+          catch { log("[compose] Cleanup succeeded; stopped maintenance container may be removed later: " + cleanupState.maintenanceContainer); }
+          log("[compose] Test-data cleanup completed; SQL/media backup and detailed cleanup records: " + backupDir);
+        }
         if (deploying) {
           migrationStarted = true;
           compose(["run", "--rm", "--no-deps", "migrate"]);
-          compose(["run", "--rm", "--no-deps", "-T", "--entrypoint", "node", "cron", "docker/native-migration.mjs", "audit", "-"],
-            { outputFile: resolve(backupDir, "media-verification.json") });
           compose(["up", "-d", "--no-deps", "--wait", "--wait-timeout", withOcr ? "600" : "180", "web", "cron", ...(withOcr ? ["ocr"] : [])]);
           const webEnvironment = model.services.web.environment;
           await verifyEntry(webEnvironment.PUBLIC_ORIGIN, webEnvironment.APP_RELEASE_ID || "local");
-          markBackupState(backupDir, "success", webEnvironment.APP_RELEASE_ID);
-          markDeploymentImages(root, releaseEnvironment.APP_RELEASE_ID, "success");
           stopped = false;
           log("[compose] Deployment completed; health and desktop/mobile entry checks passed.");
         }
       } catch (error) {
-        if (backupDir && existsSync(resolve(backupDir, "manifest.json"))) markBackupState(backupDir, "failed", model.services.web.environment.APP_RELEASE_ID);
+        if (cleanupStarted) {
+          cleanupState.status = "failed-or-disconnected";
+          try { writeFileSync(resolve(backupDir, "cleanup-state.json"), JSON.stringify(cleanupState, null, 2), { mode: 0o600 }); } catch { /* Preserve original error and printed identity. */ }
+          throw new Error(error.message + "\nCleanup failed after starting; writers remain stopped. Inspect: docker inspect " + cleanupState.maintenanceContainer
+            + "; logs: docker logs " + cleanupState.maintenanceContainer + ". Resume only after confirming it is no longer running. Original container IDs and backup: " + resolve(backupDir, "cleanup-state.json"));
+        }
         if (migrationStarted) {
-          // Capture bounded health/state before stopping the failed application.
-          const diagnostic = resolve(backupDir || storage.backupPath, "readiness-diagnostics.json");
-          try {
-            const raw = compose(["exec", "-T", "web", "node", "docker/healthcheck.mjs", "web"], { capture: true });
-            writeFileSync(diagnostic, raw, { mode: 0o600 });
-          } catch { /* Docker health history still contains the sanitized output. */ }
           // A failed migration can be partial. Keep all writers quiet for recovery.
           try { compose(["stop", "web", "cron"]); } catch { /* Preserve the original deployment error. */ }
           throw new Error(`${error.message}\nDeployment stopped after migration began. Inspect logs and Prisma migration state before recovery. Backup: ${backupDir}`);
@@ -427,10 +401,10 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
       } finally {
         // Compose 2.20 supports wait on up, but older start has no wait flags.
         // Never recreate old containers against the newly built image on recovery.
-        if (stopped && !migrationStarted && writers.length) compose(["up", "-d", "--no-deps", "--no-recreate", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180", ...writers]);
+        if (stopped && !migrationStarted && !cleanupStarted && writers.length) compose(["up", "-d", "--no-deps", "--no-recreate", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180", ...writers]);
       }
     } finally {
-      releaseLock?.();
+      if (locked) rmdirSync(lockDir);
     }
   };
 }

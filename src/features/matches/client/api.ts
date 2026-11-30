@@ -13,8 +13,8 @@ export function createMatch<T>(tournamentId: string | number, playedAt?: string)
   return jsonRequest<T>(base(tournamentId), "POST", { playedAt });
 }
 
-export function getMatch<T>(tournamentId: string | number, matchId: string | number, signal?: AbortSignal) {
-  return apiRequest<T>(matchBase(tournamentId, matchId), { signal });
+export function getMatch<T>(tournamentId: string | number, matchId: string | number) {
+  return apiRequest<T>(matchBase(tournamentId, matchId));
 }
 
 export function uploadScreenshot<T>(tournamentId: string | number, matchId: string | number, type: string, file: File) {
@@ -35,7 +35,9 @@ export function confirmMatch<T>(tournamentId: string | number, matchId: string |
   return jsonRequest<T>(`${matchBase(tournamentId, matchId)}/confirmation`, "PUT", input);
 }
 
-export function submitMatchRecord<T>(tournamentId: string | number, matchId: string | number, input: unknown) {
+export function submitMatchRecord<T>(tournamentId: string | number, matchId: string | number, input: {
+  expectedMatchRevision: number; winnerSide: "red" | "blue"; redTotalKills: number; blueTotalKills: number; playedAt?: string;
+}) {
   return jsonRequest<T>(`${matchBase(tournamentId, matchId)}/submit`, "POST", input);
 }
 

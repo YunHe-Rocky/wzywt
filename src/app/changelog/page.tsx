@@ -28,37 +28,15 @@ export default function ChangelogPage() {
     return () => controller.abort();
   }, [attempt]);
 
-  return (
-    <PageEntrance>
-      <div className="page-shell page-shell--medium">
-        <Link href={prefix || "/"} className="arena-text-link">← 返回首页</Link>
-        <header className="yanwu-document-heading"><p className="arena-eyebrow">演武纪事 / 更新目录</p><h1>更新日志</h1><p>翻阅每一次改变，也记下每一次相聚。</p></header>
-        {loading ? (
-          <div className="yanwu-feedback" role="status">正在加载更新日志…</div>
-        ) : error ? (
-          <div className="yanwu-feedback" role="alert">
-            <p>更新日志加载失败，请稍后重试。</p>
-            <button type="button" className="btn-ghost" onClick={() => setAttempt(value => value + 1)}>重新加载</button>
-          </div>
-        ) : entries.length === 0 ? (
-          <div className="yanwu-feedback">暂无已发布的更新日志</div>
-        ) : (
-          <div className="yanwu-document-list">
-            {entries.map(entry => (
-              <article className="yanwu-document-entry" key={entry.slug}>
-                <div className="yanwu-document-meta">
-                  <time dateTime={entry.date}>{entry.date}</time>
-                  {entry.version && <span className="badge badge-muted">{entry.version}</span>}
-                </div>
-                <div><h2>
-                  <Link href={`${prefix}/changelog/${encodeURIComponent(entry.slug)}`} style={{ color: "var(--text)", textDecoration: "none" }}>{entry.title}</Link>
-                </h2>
-                <p>{entry.desc}</p></div>
-              </article>
-            ))}
-          </div>
-        )}
-      </div>
-    </PageEntrance>
-  );
+  return <PageEntrance><div className="press-document page-shell page-shell--medium">
+    <Link href={prefix || "/"} className="press-link">← 返回首页</Link>
+    <header className="press-article-head"><h1>更新日志</h1></header>
+    {loading ? <p className="press-message" role="status">正在加载更新日志…</p> :
+      error ? <div className="press-message" role="alert">更新日志加载失败，请稍后重试。<button type="button" className="btn-ghost" onClick={() => setAttempt(value => value + 1)}>重新加载</button></div> :
+      !entries.length ? <p className="press-message">暂无已发布的更新日志</p> :
+      <div className="press-register">{entries.map(entry => <article key={entry.slug}>
+        <div className="press-record-date"><time dateTime={entry.date}>{entry.date}</time>{entry.version && <span>{entry.version}</span>}</div>
+        <div><h2><Link href={`${prefix}/changelog/${encodeURIComponent(entry.slug)}`}>{entry.title}</Link></h2><p>{entry.desc}</p></div>
+      </article>)}</div>}
+  </div></PageEntrance>;
 }

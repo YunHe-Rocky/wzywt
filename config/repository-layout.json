@@ -1,0 +1,203 @@
+{
+  "version": 1,
+  "rootFiles": [
+    ".dockerignore",
+    ".env.example",
+    ".eslintrc.json",
+    ".gitattributes",
+    ".gitignore",
+    ".nvmrc",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "CLAUDE.md",
+    "CONTRIBUTING.md",
+    "Dockerfile",
+    "README.md",
+    "SECURITY.md",
+    "compose.oss.yaml",
+    "compose.yaml",
+    "ecosystem.config.js",
+    "next.config.js",
+    "package-lock.json",
+    "package.json",
+    "postcss.config.js",
+    "tailwind.config.ts",
+    "tsconfig.json",
+    "tsconfig.workers.json",
+    "next-env.d.ts",
+    "tsconfig.tsbuildinfo",
+    "导读.md"
+  ],
+  "roots": {
+    ".github": {
+      "category": "协作与自动化",
+      "purpose": "CI 工作流及代码审查模板",
+      "lifecycle": "源码"
+    },
+    "config": {
+      "category": "项目治理",
+      "purpose": "目录分类、根目录约束与可清理产物登记",
+      "lifecycle": "源码"
+    },
+    "src": {
+      "category": "应用源码",
+      "purpose": "页面、交互、业务、纯算法与基础设施",
+      "lifecycle": "源码"
+    },
+    "prisma": {
+      "category": "数据库结构",
+      "purpose": "当前模型与不可改写的历史迁移",
+      "lifecycle": "源码"
+    },
+    "public": {
+      "category": "公开资源",
+      "purpose": "品牌、页面素材、robots 与下载后的图鉴资源",
+      "lifecycle": "资源"
+    },
+    "data": {
+      "category": "持久内容",
+      "purpose": "正式公告、更新记录及运行环境的业务文件",
+      "lifecycle": "持久数据"
+    },
+    "scripts": {
+      "category": "操作入口",
+      "purpose": "部署、容器、维护、数据、资源及质量工具",
+      "lifecycle": "源码"
+    },
+    "docker": {
+      "category": "容器运行",
+      "purpose": "镜像入口、环境转换、存储初始化与探针",
+      "lifecycle": "源码"
+    },
+    "services": {
+      "category": "独立服务",
+      "purpose": "可独立运行的 OCR 辅助识别服务",
+      "lifecycle": "源码"
+    },
+    "tests": {
+      "category": "验证体系",
+      "purpose": "单元、集成、部署、浏览器、OCR 与固定样本",
+      "lifecycle": "测试源码"
+    },
+    "tools": {
+      "category": "制作工程",
+      "purpose": "宣传片工程、脚本、素材、音轨与成片",
+      "lifecycle": "交付内容"
+    },
+    "docs": {
+      "category": "中文文档",
+      "purpose": "产品、架构、运维、设计、计划、版本、归档与建议",
+      "lifecycle": "文档"
+    },
+    "node_modules": {
+      "category": "安装依赖",
+      "purpose": "由 package-lock.json 与 npm ci 管理",
+      "lifecycle": "依赖"
+    },
+    ".next": {
+      "category": "构建产物",
+      "purpose": "Next.js 构建与开发缓存，清理后需重新构建",
+      "lifecycle": "可重建"
+    },
+    ".runtime-workers": {
+      "category": "构建产物",
+      "purpose": "分队 Worker 编译输出，build:workers 生成",
+      "lifecycle": "可重建"
+    },
+    ".cache": {
+      "category": "本地运行与临时产物",
+      "purpose": "日志、临时验证与工具缓存；其中 media/avatars 可能是业务文件",
+      "lifecycle": "混合，按白名单清理"
+    }
+  },
+  "scriptEntrypoints": [
+    "compose.mjs",
+    "cron.ts",
+    "deploy.sh",
+    "stop.sh",
+    "sync-heroes.ts",
+    "导读.md"
+  ],
+  "scriptGroups": [
+    "assets",
+    "compose",
+    "database",
+    "deployment",
+    "development",
+    "maintenance",
+    "quality",
+    "runtime"
+  ],
+  "testGroups": [
+    "deployment",
+    "e2e",
+    "fixtures",
+    "integration",
+    "ocr",
+    "support",
+    "unit"
+  ],
+  "disposablePaths": [
+    ".next",
+    ".runtime-workers",
+    "tsconfig.tsbuildinfo",
+    "coverage",
+    "playwright-report",
+    "test-results",
+    ".cache/npm",
+    ".cache/tooling",
+    ".cache/resource-governor-before",
+    ".cache/resource-validation",
+    ".cache/validation",
+    ".cache/test-results",
+    ".cache/test-artifacts",
+    ".cache/arena-redesign",
+    "tools/promotional-video/.deps"
+  ],
+  "protectedPaths": [
+    "data",
+    "prisma/migrations",
+    "node_modules",
+    "public/heroes",
+    ".cache/media",
+    ".cache/avatars",
+    "tools/promotional-video/yanwu-arena-promo-1080p.mp4"
+  ],
+  "sourceAssets": [
+    "tools/promotional-video/captures/equipment.png",
+    "tools/promotional-video/captures/heroes.png",
+    "tools/promotional-video/captures/home-flow.png",
+    "tools/promotional-video/captures/home.png",
+    "tools/promotional-video/captures/mobile-home.png",
+    "tools/promotional-video/captures/tournaments.png",
+    "tools/promotional-video/music/yanwu-original-score.wav",
+    "tools/promotional-video/narration/01-hook.wav",
+    "tools/promotional-video/narration/02-pain.wav",
+    "tools/promotional-video/narration/03-position.wav",
+    "tools/promotional-video/narration/04-profile.wav",
+    "tools/promotional-video/narration/05-balance.wav",
+    "tools/promotional-video/narration/06-room.wav",
+    "tools/promotional-video/narration/07-prepare.wav",
+    "tools/promotional-video/narration/08-finale.wav",
+    "tools/promotional-video/poster.png",
+    "tools/promotional-video/scenes/scene-01.png",
+    "tools/promotional-video/scenes/scene-02.png",
+    "tools/promotional-video/scenes/scene-03.png",
+    "tools/promotional-video/scenes/scene-04.png",
+    "tools/promotional-video/scenes/scene-05.png",
+    "tools/promotional-video/scenes/scene-06.png",
+    "tools/promotional-video/scenes/scene-07.png",
+    "tools/promotional-video/scenes/scene-08.png",
+    "tools/promotional-video/verification/frame-01-01.0s.png",
+    "tools/promotional-video/verification/frame-02-08.0s.png",
+    "tools/promotional-video/verification/frame-03-14.5s.png",
+    "tools/promotional-video/verification/frame-04-21.5s.png",
+    "tools/promotional-video/verification/frame-05-29.5s.png",
+    "tools/promotional-video/verification/frame-06-37.5s.png",
+    "tools/promotional-video/verification/frame-07-45.5s.png",
+    "tools/promotional-video/verification/frame-08-53.0s.png",
+    "tools/promotional-video/verification/frame-09-60.0s.png",
+    "tools/promotional-video/verification/timeline-contact-sheet.png",
+    "tools/promotional-video/yanwu-arena-promo-1080p.mp4"
+  ]
+}

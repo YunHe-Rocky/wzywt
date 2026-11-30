@@ -27,6 +27,7 @@ export interface ResourceDefinition<T = unknown> {
 export interface PageResourceDefinition {
   name: string;
   mode: ResourceLoadMode;
+  refreshOnAcquire?: boolean;
 }
 
 export interface PageDefinition {

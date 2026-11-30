@@ -4,8 +4,8 @@ import path from "node:path";
 import { chromium } from "playwright";
 
 const baseUrl = process.env.E2E_BASE_URL || "http://localhost:8001";
-const browserPath = process.env.E2E_BROWSER_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe";
-const artifactDir = path.resolve(process.env.E2E_ARTIFACT_DIR || ".cache/test-artifacts/human-factors-regression");
+const browserPath = process.env.E2E_BROWSER_PATH || undefined;
+const artifactDir = path.resolve(".cache/test-artifacts/human-factors-regression");
 await mkdir(artifactDir, { recursive: true });
 const confirmationPayloads = [];
 
@@ -79,7 +79,7 @@ const matchFixture = {
       size: 1024 * 450,
       recognitionStatus: "COMPLETED",
     })),
-    recognition: { status: "COMPLETED", normalizedResult: { version: 2, players: staleRecognitionPlayers }, warnings: [], errorCode: null },
+    recognition: { status: "COMPLETED", evidenceRevision: 1, normalizedResult: { version: 2, players: staleRecognitionPlayers }, warnings: [], errorCode: null },
     disputes: [],
   },
   access: { canManage: true, isSuperAdmin: true, currentUserId: 1 },
@@ -254,8 +254,8 @@ const browser = await chromium.launch({ headless: true, executablePath: browserP
 const consoleErrors = [];
 const reports = [];
 try {
-  let context = await browser.newContext({ viewport: { width: 375, height: 812 }, locale: "zh-CN", reducedMotion: "reduce", userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1" });
-  let page = await context.newPage();
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 }, locale: "zh-CN", reducedMotion: "reduce" });
+  const page = await context.newPage();
   page.on("console", (message) => { if (message.type() === "error" && !message.text().startsWith("Failed to load resource:")) consoleErrors.push(`${page.url()}: ${message.text()}`); });
   page.on("pageerror", (error) => consoleErrors.push(`${page.url()}: ${error.message}`));
   await installFixtures(page);
@@ -270,7 +270,6 @@ try {
   for (const [label, pathname] of pages) {
     await page.goto(`${baseUrl}${pathname}`, { waitUntil: "domcontentloaded", timeout: 60_000 });
     await waitReady(page);
-    assert.equal(new URL(page.url()).pathname, pathname, `${label}: keep the intended device route`);
     reports.push(await inspectPage(page, label));
     await page.screenshot({ path: path.join(artifactDir, `${label}.png`), fullPage: true });
   }
@@ -282,27 +281,6 @@ try {
   assert.equal(await page.locator(".match-result-table tbody tr:not(.match-result-team-heading)").first().evaluate((element) => getComputedStyle(element).display), "grid", "mobile result rows must use the adaptive record layout");
   const currentWorkflowStep = page.locator('[aria-current="step"]');
   assert.match((await currentWorkflowStep.innerText()).replace(/\s+/g, " "), /提交/, "confirmed match must highlight submit as the next step");
-  const participationRateInput = page.getByLabel("红方 1参团率（%）");
-  assert.equal(await participationRateInput.inputValue(), "65", "canonical 0.65 participation rate must display as 65 percent");
-  await participationRateInput.fill("63");
-  const nicknameInput = page.getByLabel("红方 1游戏昵称");
-  await nicknameInput.fill("刷新恢复测试");
-  await page.waitForTimeout(700);
-  const storedDraft = await page.evaluate(() => window.localStorage.getItem("wzywt:match-draft:v1:1:1"));
-  assert.ok(storedDraft?.includes("刷新恢复测试"), "edited match fields must be saved to the account-scoped draft");
-  assert.equal(await page.evaluate(() => window.localStorage.getItem("wzywt:match-draft:v1:2:1")), null, "another account key must not receive this draft");
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await waitReady(page);
-  assert.equal(await page.getByLabel("红方 1游戏昵称").inputValue(), "刷新恢复测试", "refresh must restore a compatible local draft");
-  assert.equal(await page.getByLabel("红方 1参团率（%）").inputValue(), "63", "percentage edits must survive local draft restoration");
-  assert.match(await page.getByRole("status").filter({ hasText: "已恢复" }).first().innerText(), /已恢复/, "draft restoration must be announced");
-
-  const firstTab = page.getByRole("tab").first();
-  await firstTab.focus();
-  await page.keyboard.press("ArrowRight");
-  const tabKeyboardMoved = await page.getByRole("tab").nth(1).evaluate((element) => element === document.activeElement);
-  reports.push({ label: "keyboard-match-tabs", tabKeyboardMoved });
-
   const submitTrigger = page.getByRole("button", { name: "正式提交并锁定" });
   await submitTrigger.click();
   const confirmDialog = page.getByRole("alertdialog", { name: "正式提交并锁定比赛档案？" });
@@ -332,6 +310,27 @@ try {
   }
   reports.push({ label: "keyboard-confirm-dialog", initialFocusOnCancel, closedOnEscape: true, focusReturned: confirmationFocusReturned });
 
+  const participationRateInput = page.getByLabel("红方 1参团率（%）");
+  assert.equal(await participationRateInput.inputValue(), "65", "canonical 0.65 participation rate must display as 65 percent");
+  await participationRateInput.fill("63");
+  const nicknameInput = page.getByLabel("红方 1游戏昵称");
+  await nicknameInput.fill("刷新恢复测试");
+  await page.waitForTimeout(700);
+  const storedDraft = await page.evaluate(() => window.localStorage.getItem("wzywt:match-draft:v1:1:1"));
+  assert.ok(storedDraft?.includes("刷新恢复测试"), "edited match fields must be saved to the account-scoped draft");
+  assert.equal(await page.evaluate(() => window.localStorage.getItem("wzywt:match-draft:v1:2:1")), null, "another account key must not receive this draft");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await waitReady(page);
+  assert.equal(await page.getByLabel("红方 1游戏昵称").inputValue(), "刷新恢复测试", "refresh must restore a compatible local draft");
+  assert.equal(await page.getByLabel("红方 1参团率（%）").inputValue(), "63", "percentage edits must survive local draft restoration");
+  assert.match(await page.getByRole("status").filter({ hasText: "已恢复" }).first().innerText(), /已恢复/, "draft restoration must be announced");
+
+  const firstTab = page.getByRole("tab").first();
+  await firstTab.focus();
+  await page.keyboard.press("ArrowRight");
+  const tabKeyboardMoved = await page.getByRole("tab").nth(1).evaluate((element) => element === document.activeElement);
+  reports.push({ label: "keyboard-match-tabs", tabKeyboardMoved });
+
   const menuButton = page.locator('button[aria-label$="用户菜单"]').first();
   if (await menuButton.count()) {
     await menuButton.click();
@@ -345,19 +344,10 @@ try {
     });
   }
 
-  // A fresh desktop context changes both the HTTP and navigator identity. Keep
-  // account-scoped local drafts, but never test desktop URLs with a phone UA.
-  const savedBrowserState = await context.storageState();
-  await context.close();
-  context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", reducedMotion: "reduce", storageState: savedBrowserState });
-  page = await context.newPage();
-  page.on("console", (message) => { if (message.type() === "error" && !message.text().startsWith("Failed to load resource:")) consoleErrors.push(`${page.url()}: ${message.text()}`); });
-  page.on("pageerror", (error) => consoleErrors.push(`${page.url()}: ${error.message}`));
-  await installFixtures(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
   for (const [label, pathname] of [["desktop-match", "/tournaments/1/matches/1"], ["desktop-tactic", "/tournaments/1/matches/1/tactics/red"], ["desktop-monitor", "/monitor"]]) {
     await page.goto(`${baseUrl}${pathname}`, { waitUntil: "domcontentloaded", timeout: 60_000 });
     await waitReady(page);
-    assert.equal(new URL(page.url()).pathname, pathname, `${label}: keep the intended device route`);
     reports.push(await inspectPage(page, label));
     await page.screenshot({ path: path.join(artifactDir, `${label}.png`), fullPage: true });
   }

@@ -30,13 +30,14 @@ const config: Config = {
         green: { DEFAULT: "var(--green)", dim: "var(--green-dim)" },
       },
       borderRadius: {
-        sm: "var(--radius-sm)",
-        DEFAULT: "var(--radius)",
-        lg: "var(--radius-lg)",
+        sm: "6px",
+        DEFAULT: "6px",
+        lg: "8px",
       },
       fontFamily: {
         sans: ["var(--font-body)"],
         display: ["var(--font-display)"],
+        mono: ["var(--font-data)"],
       },
       animation: {
         "fade-in": "fade-in 0.3s ease-out",

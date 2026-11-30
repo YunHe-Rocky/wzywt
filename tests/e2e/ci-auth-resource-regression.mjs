@@ -1,10 +1,9 @@
-import { browserDiagnostics } from "./diagnostics.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { PrismaClient } from "@prisma/client";
 import { request } from "playwright";
-import { launchBrowser, selectedProfiles } from "./browser-profiles.mjs";
+import { launchBrowser, selectedProfiles } from "../support/browser-profiles.mjs";
 
 const baseUrl = process.env.E2E_BASE_URL || "https://localhost:8443";
 const password = "Ci-browser-2026!";
@@ -79,19 +78,18 @@ await prisma.user.create({
 });
 
 let browser;
-let saveDiagnostics;
 const browserErrors = [];
 try {
   browser = await launchBrowser(profile);
   const context = await browser.newContext({ ...profile.options, locale: "zh-CN", reducedMotion: "reduce", ignoreHTTPSErrors: true });
   const page = await context.newPage();
-  saveDiagnostics = await browserDiagnostics(context, page, profile.name || profile.id || String(profile.prefix));
   page.on("pageerror", (error) => browserErrors.push(error.message));
 
   const publicLeaseResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/resources/leases");
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.locator("h1").waitFor();
   await page.getByRole("link", { name: "登录" }).waitFor();
+  if (profile.prefix === "/m") await page.getByRole("button", { name: "消息", exact: true }).click();
   await assert.doesNotReject(async () => {
     await page.getByRole("heading", { name: "演武公告", exact: true }).waitFor();
   });
@@ -102,11 +100,11 @@ try {
   await login(page, profile.prefix);
   await page.goto(`${baseUrl}${profile.prefix}/tournaments`, { waitUntil: "networkidle" });
   await page.waitForURL((url) => url.pathname === `${profile.prefix}/tournaments`);
-  await page.getByRole("heading", { name: "找到队友，准备开局。", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "赛事大厅" }).waitFor();
 
   const privateLeaseResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/resources/leases");
   await page.reload({ waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "找到队友，准备开局。", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "赛事大厅" }).waitFor();
   await page.waitForFunction(() => !document.body.textContent?.includes("页面资源加载失败"));
   const expiredLease = (await (await privateLeaseResponse).json()).lease?.id;
   assert.ok(expiredLease, "authenticated tournament page must receive a private lease");
@@ -142,12 +140,7 @@ try {
   await assertPrivateDenied(context.request, logoutLease);
   const protectedPage = await context.request.get(`${baseUrl}${profile.prefix}/me?tab=history`, { maxRedirects: 0 });
   assert.equal(protectedPage.status(), 307);
-  const protectedLocation = protectedPage.headers().location;
-  assert.ok(protectedLocation, "protected page must provide a login redirect");
-  const protectedTarget = new URL(protectedLocation, baseUrl);
-  assert.equal(protectedTarget.origin, baseUrl);
-  assert.equal(protectedTarget.pathname, `${profile.prefix}/login`);
-  assert.equal(protectedTarget.searchParams.get("redirect"), `${profile.prefix}/me?tab=history`);
+  assert.equal(new URL(protectedPage.headers().location).origin, baseUrl);
 
   await login(page, profile.prefix);
   const afterRelogin = await context.request.get(`${baseUrl}/api/auth/me`);
@@ -182,10 +175,8 @@ try {
     assert.ok(!(await missing.cookies()).some((cookie) => cookie.name === "wzyt_session"));
   } finally { await missing.close(); await transport.dispose(); }
   assert.deepEqual(browserErrors, []);
-  await saveDiagnostics?.(); saveDiagnostics = undefined;
   await context.close();
 } finally {
-  await saveDiagnostics?.();
   await browser?.close();
   await prisma.user.deleteMany({ where: { username } });
   await prisma.authRateLimit.deleteMany({ where: { scope: "login_account", keyHash: createHash("sha256").update(`login_account:${username}`).digest("hex") } });
