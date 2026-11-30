@@ -66,6 +66,9 @@ jobs:
       - name: Real development startup and anonymous HTTP routes
         run: npm run test:e2e:startup -- development
       - run: npm run build
+      - name: Verify the built Web release serves HTTP through the PM2 fork entry
+        if: matrix.node == 24
+        run: npm exec --yes --package=pm2@7.0.4 -- bash tests/deployment/test-pm2-web.sh
       - name: Production HTTP and public HTTPS configuration startup
         run: |
           npm run test:e2e:startup -- production-local

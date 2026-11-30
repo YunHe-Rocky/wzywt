@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { trustedRequestHandler } from "../../scripts/runtime/web-server.mjs";
+import { trustedRequestHandler } from "../../scripts/runtime/web-application.mjs";
 import { socketRequestIp, trustedProxyList, assertProxyConfiguration, verifiedRequestIp } from "../../src/lib/request-ip.ts";
 
 test("socket peer overrides forged forwarding headers and internal identity proof", async () => {
@@ -71,7 +71,7 @@ test("six direct clients keep separate registration limits; a client cannot rota
 test("Next development env reload preserves the server-issued IP proof key", () => {
   const program = [
     'import { createRequire } from "node:module";',
-    'import { initializeIpSecret } from "./scripts/runtime/web-server.mjs";',
+    'import { initializeIpSecret } from "./scripts/runtime/web-application.mjs";',
     'import { ipProof, verifiedRequestIp } from "./src/lib/request-ip.ts";',
     'const env = createRequire(import.meta.url)("@next/env");',
     'env.loadEnvConfig(process.cwd(), true);',

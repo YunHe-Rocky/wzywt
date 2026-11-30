@@ -48,7 +48,8 @@ const server = createServer((req, res) => {
     if (fault === "mobile-overload" && req.url === "/?entry=smoke") {
       res.writeHead(503, { "Retry-After": "2" }); res.end(); return;
     }
-    let location = origin + expected.get(req.url);
+    let location = wechat ? origin + expected.get(req.url) : expected.get(req.url);
+    if (fault === "external-relative") location = "//outside.example" + expected.get(req.url);
     if (fault === "internal-origin" || (wechat && fault === "wechat-internal-origin")) location = "https://localhost:8001/login";
     if (fault === "lost-query" && req.url === "/me?tab=history") location = `${origin}/login?redirect=%2Fme`;
     res.writeHead(307, { Location: location });
@@ -73,7 +74,7 @@ try {
   await assert.rejects(() => verifyPublicEntry(origin, "test-release"),
     /手机浏览器 GET \/\?entry=smoke: expected HTTP 307, received HTTP 503 \(Retry-After: 2s\)/);
   for (fault of [
-    "not-ready", "stale-release", "internal-origin", "lost-query", "static-redirect",
+    "not-ready", "stale-release", "internal-origin", "external-relative", "lost-query", "static-redirect",
     "wechat-blocked", "wechat-page-blocked", "wechat-loop", "wechat-internal-origin",
     "wechat-api-redirect", "wechat-static-redirect",
   ]) {

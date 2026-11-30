@@ -35,7 +35,9 @@ export async function verifyPublicEntry(origin, expectedRelease) {
   const checkRedirect = async (path, ua, location, label) => {
     const response = await request(path, ua, 307, label);
     await response.body?.cancel();
-    assert.equal(response.headers.get("location"), `${origin}${location}`, `${label}: wrong public redirect for ${path}`);
+    const target = response.headers.get("location");
+    assert.ok(target, `${label}: missing Location for ${path}`);
+    assert.equal(new URL(target, response.url).href, `${origin}${location}`, `${label}: wrong public redirect for ${path}`);
   };
   const checkAccessible = async (path, ua, label) => {
     const response = await request(path, ua, 200, label);

@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { startWeb } from "../../scripts/runtime/web-server.mjs";
+import { startWeb } from "../../scripts/runtime/web-application.mjs";
 
 const mode = process.argv[2] || "development";
 assert.ok(["development", "production-local", "production-public"].includes(mode), "Expected development, production-local or production-public");
