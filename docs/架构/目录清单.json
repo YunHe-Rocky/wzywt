@@ -1603,6 +1603,13 @@
     "导读": null
   },
   {
+    "目录": "prisma/migrations/20261018090000_media_upload_usage",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
     "目录": "prisma/migrations/20261119090000_reopen_premature_match_confirmations",
     "分类": "数据库结构",
     "生命周期": "源码",
