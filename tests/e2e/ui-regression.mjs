@@ -69,6 +69,7 @@ try {
 
   await page.goto(`${baseUrl}/tournaments`);
   await waitReady();
+  await page.getByRole("button", { name: "创建房间", exact: true }).click();
   await page.getByRole("button", { name: "截止时间", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置报名截止时间" });
   await dialog.waitFor();

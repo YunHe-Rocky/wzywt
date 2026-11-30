@@ -37,12 +37,11 @@ export function MonitorDashboard() {
   const { logs, connected, lastCycle, checking, resources, leaseError, resourceError, triggerCheck } = useMonitorDashboard();
 
   return (
-    <main className="page-shell page-shell--medium monitor-page">
-      <header className="feature-hero monitor-hero">
+    <div className="page-shell page-shell--wide monitor-page monitor-edition">
+      <header className="monitor-edition-head">
         <div>
-          <p className="feature-kicker">RESOURCE OBSERVABILITY</p>
           <h1>数据监控中心</h1>
-          <p>轻量检查官方数据源，在检测到变化后由后台任务安全同步。</p>
+          <p>{lastCycle > 0 ? `最近完成第 ${lastCycle} 轮检查` : "等待首次监控检查"}</p>
         </div>
         <div className="monitor-hero-actions">
           <span className="monitor-connection" data-connected={connected} role="status">
@@ -62,20 +61,22 @@ export function MonitorDashboard() {
       )}
 
       <section className="monitor-modules" aria-labelledby="monitor-modules-title">
-        <h2 id="monitor-modules-title" className="sr-only">数据源状态</h2>
+        <h2 id="monitor-modules-title">数据源状态</h2>
+        <div className="monitor-source-list">
         {MODULES.map((module) => {
           const latest = logs.find((log) => log.module === module.key);
           return (
-            <article key={module.key} className="card monitor-module" data-status={latest?.status || "idle"}>
+            <article key={module.key} className="monitor-source" data-status={latest?.status || "idle"}>
               <h3>{module.label}</h3>
               <p>{module.description}</p>
               <strong>{statusLabel(latest?.status)}</strong>
             </article>
           );
         })}
+        </div>
       </section>
 
-      <section className="card monitor-section" aria-labelledby="resource-lifecycle-title">
+      <section className="monitor-section" aria-labelledby="resource-lifecycle-title">
         <div className="feature-heading">
           <div><h2 id="resource-lifecycle-title">动态资源生命周期</h2><p>公共与用户作用域资源的加载、复用和释放状态。</p></div>
         </div>
@@ -97,9 +98,9 @@ export function MonitorDashboard() {
         </div>
       </section>
 
-      <section className="card monitor-section" aria-labelledby="monitor-log-title">
+      <section className="monitor-section" aria-labelledby="monitor-log-title">
         <div className="feature-heading">
-          <div><h2 id="monitor-log-title">监控日志</h2><p>{lastCycle > 0 ? `最近完成第 ${lastCycle} 轮检查` : "等待首次监控检查"}</p></div>
+          <h2 id="monitor-log-title">监控日志</h2>
         </div>
         <div className="monitor-log-scroll" role="log" tabIndex={0} aria-label="最近监控日志" aria-live="polite" aria-relevant="additions">
           {logs.length === 0 ? <p className="feature-empty">还没有监控记录。实时连接成功后可点击“立即检查”。</p> : (
@@ -110,6 +111,6 @@ export function MonitorDashboard() {
           )}
         </div>
       </section>
-    </main>
+    </div>
   );
 }

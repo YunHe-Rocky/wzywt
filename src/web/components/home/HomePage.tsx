@@ -1,108 +1,165 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useToast } from "@/web/components/ui/Toast";
-import { copyText } from "@/web/components/ui/clipboard";
-import { MarkdownContent } from "@/web/components/content/MarkdownContent";
 import { usePageResources } from "@/features/resource-scheduler/client";
+import { TOURNAMENT_CAPACITY } from "@/features/tournaments/model";
 import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
+import { HomeBriefs, HomeTools, type HomeAnnouncement, type HomeNews } from "./HomeResources";
+import { HomeRoomBoard, type PublicHomeRoom } from "./HomeRoomBoard";
+import { JoinBattle } from "./JoinBattle";
+import styles from "./HomePage.module.css";
 
-interface OfficialNews { title: string; date: string; url: string }
-interface PublicTournament { id: number; name: string; code: string; announcement: string | null; _count: { players: number }; deadline: string }
-interface Announcement { date: string; title: string; version: string | null; brief: string; slug: string; content?: string }
-
-function LoadFailure({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return <div className="arena-empty" role="alert"><ArenaIcon name="news" /><p>{message}</p><button type="button" className="btn-ghost" onClick={onRetry}>重新加载</button></div>;
-}
-
-function LoadingCards() {
-  return <div className="arena-room-grid" role="status" aria-label="正在加载房间">{[0, 1, 2].map(i => <div key={i} className="skeleton arena-room-skeleton" />)}</div>;
-}
-
-function newsHref(url: string): string | undefined {
-  try { const parsed = new URL(url); return ["https:", "http:"].includes(parsed.protocol) ? parsed.href : undefined; } catch { return undefined; }
-}
+const views = [
+  { id: "rooms", label: "房间", icon: "users" },
+  { id: "tools", label: "工具", icon: "book" },
+  { id: "briefs", label: "消息", icon: "news" },
+] as const;
 
 export function HomePage() {
   const pathname = usePathname();
   const prefix = /^\/m(?:\/|$)/.test(pathname) ? "/m" : "";
-  const href = (path: string) => `${prefix}${path}`;
   const { immediate, loading, error, leaseId, loadResource, retry } = usePageResources("home");
-  const announcements = (immediate["home.announcements"]?.data as Announcement[] | undefined) ?? [];
-  const rooms = (immediate["home.public-tournaments"]?.data as PublicTournament[] | undefined) ?? [];
-  const [news, setNews] = useState<OfficialNews[]>([]);
+  const announcements = (immediate["home.announcements"]?.data as HomeAnnouncement[] | undefined) ?? [];
+  const rooms = (immediate["home.public-tournaments"]?.data as PublicHomeRoom[] | undefined) ?? [];
+  const [view, setView] = useState<(typeof views)[number]["id"]>("rooms");
+  const [entryMode, setEntryMode] = useState<"code" | "browse">("code");
+  const [joining, setJoining] = useState(false);
+  const [featuredId, setFeaturedId] = useState<number | null>(null);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const codePanel = useRef<HTMLDivElement>(null);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
+  const featuredIndex = Math.max(0, rooms.findIndex(room => room.id === featuredId));
+  const featured = rooms[featuredIndex];
+  const [news, setNews] = useState<HomeNews[]>([]);
   const [newsError, setNewsError] = useState<string | null>(null);
   const [newsLoaded, setNewsLoaded] = useState(false);
   const [newsAttempt, setNewsAttempt] = useState(0);
-  const [activeSlug, setActiveSlug] = useState<string | null>(null);
-  const { success, error: toastError } = useToast();
+
+  useEffect(() => {
+    const revealInvite = () => {
+      if (window.location.hash === "#join-room") setEntryMode("code");
+    };
+    window.addEventListener("hashchange", revealInvite);
+    return () => window.removeEventListener("hashchange", revealInvite);
+  }, []);
+
+  function inspectFeatured() {
+    if (!featured) return;
+    setView("rooms");
+    setExpandedId(featured.id);
+    requestAnimationFrame(() => {
+      const trigger = document.getElementById(`seat-trigger-${featured.id}`);
+      trigger?.focus({ preventScroll: true });
+      trigger?.closest("article")?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function stepRoom(direction: number) {
+    if (rooms.length < 2) return;
+    setFeaturedId(rooms[(featuredIndex + direction + rooms.length) % rooms.length].id);
+  }
 
   useEffect(() => {
     if (!leaseId) return;
     const controller = new AbortController();
     setNewsError(null);
     setNewsLoaded(false);
-    void loadResource<OfficialNews[]>("home.official-news", newsAttempt > 0, controller.signal)
+    void loadResource<HomeNews[]>("home.official-news", newsAttempt > 0, controller.signal)
       .then(items => { if (!controller.signal.aborted) setNews(items); })
       .catch(cause => { if (!controller.signal.aborted) setNewsError(cause instanceof Error ? cause.message : "官方资讯暂时无法加载"); })
       .finally(() => { if (!controller.signal.aborted) setNewsLoaded(true); });
     return () => controller.abort();
   }, [leaseId, loadResource, newsAttempt]);
 
-  async function copyCode(code: string) {
-    try { await copyText(code); success(`房间号已复制：${code}`); }
-    catch { toastError(`复制失败，请手动复制房间号：${code}`); }
-  }
-
-  return <div className="page-shell page-shell--wide arena-home">
-    <section className="arena-hero" aria-labelledby="arena-title">
-      <img className="arena-hero-art" src="/art/arena.webp" alt="" width="1984" height="793" fetchPriority="high" />
-      <div className="arena-hero-shade" />
-      <div className="arena-hero-sparks" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <i key={i} />)}</div>
-      <div className="arena-hero-content">
-        <div className="arena-eyebrow"><span />王者荣耀 · 好友内战</div>
-        <h1 id="arena-title">今晚，<span>峡谷见。</span></h1>
-        <p>平时并肩上分，今晚分个高下。<br />约上朋友，来一场刚刚好的较量。</p>
-        <div className="arena-hero-actions">
-          <Link href={href("/tournaments")} className="btn-primary arena-main-cta"><ArenaIcon name="swords" />进入赛事大厅<ArenaIcon name="arrow" /></Link>
-          <Link href={href("/tournaments#join-room")} className="arena-secondary-cta">房间号加入<ArenaIcon name="chevron" width="15" height="15" /></Link>
-        </div>
-        <div className="arena-hero-promises"><span><ArenaIcon name="shield" />按实力分队</span><span><ArenaIcon name="users" />照顾分路偏好</span></div>
+  return (
+    <div className={`page-shell page-shell--wide arena-home ${styles.home}`}>
+      <div className={styles.mast}>
+        <header className={styles.cover}>
+          <div className={styles.art} aria-hidden="true">
+            <Image src="/art/matchday-swordsman.webp" alt="" fill priority
+              sizes="(max-width: 1200px) 100vw, 1184px" />
+          </div>
+          <p className={styles.format}>王者荣耀<span aria-hidden="true" />5v5 好友赛</p>
+          <h1 id="arena-title">内战组局</h1>
+          <div className={styles.actions}>
+            <Link href={prefix + "/tournaments#create-room"} className={styles.create}>
+              <ArenaIcon name="plus" />创建房间
+            </Link>
+            <Link href={prefix + "/tournaments#lobby-tournaments"} className={styles.mine}>
+              我的房间<ArenaIcon name="arrow" />
+            </Link>
+          </div>
+        </header>
+        <section className={styles.invite} aria-label="房间入口">
+          <div className={styles.entryModes} role="group" aria-label="进房方式">
+            <button type="button" aria-pressed={entryMode === "code"} aria-controls="home-code-panel"
+              onClick={() => { setEntryMode("code"); requestAnimationFrame(() => codePanel.current?.querySelector("input")?.focus()); }}>
+              <ArenaIcon name="ticket" />凭号进房
+            </button>
+            <button type="button" aria-pressed={entryMode === "browse"} aria-controls="home-browse-panel" disabled={joining}
+              onClick={() => setEntryMode("browse")}><ArenaIcon name="search" />找公开局</button>
+          </div>
+          <div id="home-code-panel" className={styles.codePanel} ref={codePanel} hidden={entryMode !== "code"}>
+            <p className={styles.inviteHelp}>可粘贴房间号或组队邀请</p>
+            <JoinBattle onBusyChange={setJoining} />
+          </div>
+          <div id="home-browse-panel" className={styles.browsePanel} hidden={entryMode !== "browse"}>
+            {error ? <div className={styles.browseMessage}>房间读取失败<button type="button" onClick={retry}>重新加载</button></div>
+              : loading ? <p className={styles.browseMessage} role="status">正在加载房间…</p>
+              : featured ? <>
+                <div className={styles.spotlight} aria-live="polite" aria-atomic="true"
+                  onTouchStart={event => {
+                    const point = event.touches[0];
+                    swipeStart.current = event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null;
+                  }}
+                  onTouchCancel={() => { swipeStart.current = null; }}
+                  onTouchEnd={event => {
+                    const start = swipeStart.current;
+                    swipeStart.current = null;
+                    if (!start || event.touches.length) return;
+                    const point = event.changedTouches[0];
+                    const dx = point.clientX - start.x;
+                    if (Math.abs(dx) >= 42 && Math.abs(dx) > 1.6 * Math.abs(point.clientY - start.y)) stepRoom(dx < 0 ? 1 : -1);
+                  }}>
+                  <div className={styles.featuredRoom} key={featured.id}>
+                    <strong>{featured.name}</strong><span>{featured._count.players} / {TOURNAMENT_CAPACITY} 席</span>
+                  </div>
+                  {rooms.length > 1 && <small className={styles.swipeHint}>左右滑动换房</small>}
+                </div>
+                <div className={styles.browseActions}>
+                  <button type="button" onClick={inspectFeatured}>看席位<ArenaIcon name="arrow" width="15" height="15" /></button>
+                  {rooms.length > 1 && <button type="button" onClick={() => stepRoom(1)}>
+                    换一间 <span>{featuredIndex + 1}/{rooms.length}</span>
+                  </button>}
+                </div>
+              </> : <div className={styles.browseMessage}>暂无公开房间<Link href={prefix + "/tournaments"}>前往赛事大厅</Link></div>}
+          </div>
+        </section>
       </div>
-      <div className="arena-hero-bottom"><span>熟悉的朋友，也可以是好对手。</span><span><i />5V5 好友局</span></div>
-    </section>
 
-    <div className="arena-principles" aria-label="内战流程">
-      <div><span className="arena-step-number">01</span><ArenaIcon name="users" /><div><strong>喊朋友来</strong><span>发个房间号，人齐就出发</span></div></div>
-      <div><span className="arena-step-number">02</span><ArenaIcon name="shield" /><div><strong>分个好队</strong><span>参考战力和分路，尽量打得有来有回</span></div></div>
-      <div><span className="arena-step-number">03</span><ArenaIcon name="swords" /><div><strong>痛快打一场</strong><span>赛后看看战绩，下局再来</span></div></div>
+      <div className={styles.switcher} role="group" aria-label="首页内容">
+        {views.map(({ id, label, icon }) => (
+          <button type="button" key={id} aria-pressed={view === id} aria-controls={`home-${id}`}
+            onClick={() => setView(id)}>
+            <ArenaIcon name={icon} />{label}
+          </button>
+        ))}
+      </div>
+      <div className={styles.floor} data-view={view}>
+        <div className={styles.rooms} id="home-rooms">
+          <HomeRoomBoard rooms={rooms} loading={loading} error={Boolean(error)} onRetry={retry} prefix={prefix}
+            expandedId={expandedId} onExpand={setExpandedId} />
+        </div>
+        <div id="home-tools" className={styles.tools}><HomeTools prefix={prefix} /></div>
+        <div id="home-briefs" className={styles.briefs}>
+          <HomeBriefs prefix={prefix} announcements={announcements} loading={loading} error={Boolean(error)}
+            onRetry={retry} news={news} newsLoaded={newsLoaded} newsError={newsError}
+            onRetryNews={() => setNewsAttempt(v => v + 1)} />
+        </div>
+      </div>
     </div>
-
-    <section className="arena-section" aria-labelledby="rooms-title">
-      <div className="arena-section-heading"><div><h2 id="rooms-title">一起开一局<span className="arena-live-tag"><i />公开房间</span></h2></div><Link href={href("/tournaments")} className="arena-text-link">全部赛事<ArenaIcon name="arrow" /></Link></div>
-      {error ? <LoadFailure message={error} onRetry={retry} /> : loading ? <LoadingCards /> : rooms.length === 0 ? <div className="arena-empty-room"><div className="arena-empty-emblem"><ArenaIcon name="swords" /></div><div><h3>第一局，你来组</h3><p>暂时没有公开房间。开一间，把房间号发给朋友。</p></div><Link href={href("/tournaments#create-room")} className="btn-ghost"><ArenaIcon name="plus" />创建房间</Link></div> : <div className="arena-room-grid">{rooms.slice(0, 6).map(room => {
-        const full = room._count.players >= 10;
-        const closed = new Date(room.deadline).getTime() <= Date.now();
-        return <article className="arena-room" key={room.id}>
-          <div className="arena-room-top"><span className={`arena-room-state ${full || closed ? "is-closed" : ""}`}><i />{full ? "人齐了" : closed ? "报名截止" : "等你入队"}</span><button type="button" onClick={() => void copyCode(room.code)} className="arena-copy" aria-label={`复制房间号 ${room.code}`}>#{room.code}<ArenaIcon name="copy" width="13" height="13" /></button></div>
-          <Link className="arena-room-link" href={href(`/tournaments/${room.id}`)}><h3>{room.name}</h3><p>{room.announcement || "房间已开，进来看看还有哪个位置。"}</p><div className="arena-player-slots" aria-label={`已报名 ${room._count.players} 人，最多 10 人`}>{Array.from({ length: 10 }, (_, i) => <span key={i} className={i < room._count.players ? "is-filled" : ""}><ArenaIcon name="user" width="13" height="13" /></span>)}</div><div className="arena-room-footer"><span><b>{room._count.players}</b> / 10 召唤师</span><span>查看房间<ArenaIcon name="arrow" width="16" height="16" /></span></div></Link>
-        </article>;
-      })}</div>}
-    </section>
-
-    <section className="arena-preparation" aria-labelledby="prepare-title">
-      <div className="arena-preparation-intro"><div className="arena-eyebrow">等人时，随手看看</div><h2 id="prepare-title">这局，<br /><span>想玩点什么？</span></h2><p>翻翻英雄技能，看看装备搭配。<br />等朋友的这会儿，也不无聊。</p></div>
-      <Link className="arena-catalog-card arena-catalog-heroes" href={href("/heroes")}><span className="arena-catalog-index">01 / HEROES</span><div className="arena-catalog-art" aria-hidden="true"><ArenaIcon name="crest" /></div><div className="arena-catalog-copy"><h3>挑个拿手的</h3><p>技能与命格，一起看明白</p><span>探索英雄<ArenaIcon name="arrow" /></span></div></Link>
-      <Link className="arena-catalog-card arena-catalog-equipment" href={href("/equipment")}><span className="arena-catalog-index">02 / EQUIPMENT</span><div className="arena-catalog-art" aria-hidden="true"><ArenaIcon name="swords" /></div><div className="arena-catalog-copy"><h3>琢磨下出装</h3><p>属性、价格、合成，一眼找到</p><span>查看装备<ArenaIcon name="arrow" /></span></div></Link>
-    </section>
-
-    <div className="arena-intel-grid">
-      <section className="arena-intel" aria-labelledby="announcements-title"><div className="arena-section-heading"><h2 id="announcements-title"><ArenaIcon name="news" />演武公告</h2><Link className="arena-text-link" href={href("/changelog")}>更新记录<ArenaIcon name="arrow" width="16" height="16" /></Link></div>
-        {error ? <LoadFailure message={error} onRetry={retry} /> : loading ? <div className="skeleton arena-news-skeleton" /> : announcements.length === 0 ? <p className="arena-muted-message">暂时没有新公告，有更新会放在这里。</p> : announcements.map(a => <div className="arena-announcement" key={a.slug}><button type="button" aria-expanded={activeSlug === a.slug} aria-controls={`announcement-${a.slug}`} onClick={() => setActiveSlug(activeSlug === a.slug ? null : a.slug)}><span><small>{a.version || "公告"}</small><strong>{a.title}</strong><p>{a.brief}</p></span><ArenaIcon name="chevron" className={activeSlug === a.slug ? "is-expanded" : ""} /></button>{activeSlug === a.slug && <div id={`announcement-${a.slug}`} className="arena-announcement-content"><time>{a.date}</time><MarkdownContent content={a.content || a.brief} compact /></div>}</div>)}
-      </section>
-      <section className="arena-intel" aria-labelledby="news-title"><div className="arena-section-heading"><h2 id="news-title"><ArenaIcon name="spark" />峡谷情报</h2><span className="arena-intel-label">王者官方资讯</span></div>{newsError || error ? <LoadFailure message={newsError || error || "资讯暂时无法加载"} onRetry={() => error ? retry() : setNewsAttempt(v => v + 1)} /> : !newsLoaded ? <div className="skeleton arena-news-skeleton" /> : news.length === 0 ? <p className="arena-muted-message">暂无官方资讯</p> : news.slice(0, 4).map((item, i) => <a className="arena-news-row" key={`${item.title}-${i}`} href={newsHref(item.url)} target="_blank" rel="noopener noreferrer"><time>{item.date}</time><span>{item.title}</span><ArenaIcon name="arrow" width="16" height="16" /></a>)}</section>
-    </div>
-  </div>;
+  );
 }

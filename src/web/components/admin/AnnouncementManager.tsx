@@ -164,16 +164,16 @@ export function AnnouncementManager() {
   }
 
   return (
-    <div className="announcement-manager px-6 py-8">
-      <div className="flex items-center justify-between gap-4 mb-5">
+    <div className="admin-page announcement-manager">
+      <header className="admin-page-heading">
         <div>
-          <h1 className="text-xl font-bold mb-0.5">系统公告</h1>
-          <p className="text-[12px] text-text-muted">admin 可新增、编辑、发布或删除，共 {list.length} 条</p>
+          <h1>系统公告</h1>
+          <p>共 {list.length} 条公告</p>
         </div>
         <button type="button" onClick={openNew} className="btn-primary min-h-11 px-4 py-2 text-sm font-semibold">
           新建公告
         </button>
-      </div>
+      </header>
 
       {message && <div role="status" className="mb-4 text-[13px] text-green">{message}</div>}
       {error && <div role="alert" className="mb-4 text-[13px] text-red">{error}</div>}

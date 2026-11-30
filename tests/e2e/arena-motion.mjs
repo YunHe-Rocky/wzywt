@@ -7,10 +7,12 @@ try {
   const page=await context.newPage();
   await page.goto(base,{waitUntil:'domcontentloaded'});
   const intro=page.getByRole('dialog',{name:'演武堂开场动画'});
+  const replay=page.getByRole('button',{name:'重播开场'});
+  await replay.waitFor();
+  assert.equal(await intro.count(),0,'A first visit can use the page immediately');
+  await replay.click();
   await intro.waitFor({timeout:10000});
-  assert.equal(await page.locator('main').evaluate(el=>el.inert),true,'Background is inert during intro');
-  await page.waitForTimeout(1100);
-  await page.screenshot({path:'.cache/arena-redesign/intro-stars.png'});
+  assert.equal(await intro.evaluate(el=>el.matches(':modal')),true,'Native modal keeps the background inert during replay');
   await intro.waitFor({state:'detached',timeout:6000});
   assert.equal(await page.locator('main').evaluate(el=>el.inert),false,'Background interaction restored');
   await page.reload({waitUntil:'domcontentloaded'}); await page.waitForTimeout(300);
@@ -28,5 +30,5 @@ try {
   await still.getByRole('button',{name:'重播开场'}).click(); await still.waitForTimeout(100);
   assert.equal(await still.getByRole('dialog',{name:'演武堂开场动画'}).count(),0,'Replay respects reduced motion');
   await reduced.close();
-  console.log('Arena motion passed: convergence intro, automatic end, once per tab, replay, Escape, touch skip, focus restoration and reduced motion.');
+  console.log('Opening passed: first visit, optional replay, automatic end, Escape, touch skip, focus restoration and reduced motion.');
 } finally {await browser.close();}

@@ -36,7 +36,7 @@ try {
  await page.waitForTimeout(200);
  assert.equal(await page.evaluate(()=>window.heroStreams.length),0,'Live subscription waits for the initial lease');
  releaseLease();
- await page.getByRole('button',{name:/查看.*详情/}).first().waitFor();
+ await page.getByRole('link',{name:/查看.*详情/}).first().waitFor();
  await page.waitForFunction(()=>window.heroStreams.length===1);
  await page.getByLabel('搜索英雄名称').fill('李白');
  assert.equal(await page.evaluate(()=>window.heroStreams.length),1,'Typing does not reconnect the live feed');

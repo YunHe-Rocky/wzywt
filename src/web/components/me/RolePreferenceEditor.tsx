@@ -106,18 +106,18 @@ export function RolePreferenceEditor() {
   const canSetPeakScore = hasPeakTournamentAccess(peakRank);
 
   return (
-    <div className="card animate-slide-up">
+    <section className="dossier-section dossier-preferences" id="player-roles" aria-label="分路与英雄">
 
       {/* ── 段位信息 ── */}
-      <div className="section-title">段位信息</div>
+      <h2>段位信息</h2>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="flex items-center gap-4 p-4 rounded-lg bg-input/50 border border-border/50">
           <div key={sharedRank} style={{ animation: "rank-pop 0.35s ease-out" }}>
             <RankBadge value={sharedRank} size={52} />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-xs font-semibold text-text-muted mb-1.5 tracking-wider uppercase">当前段位</div>
-            <select value={sharedRank} onChange={e => setSharedRankAndSync(parseInt(e.target.value))}
+            <label htmlFor="player-current-rank" className="account-label">当前段位</label>
+            <select id="player-current-rank" value={sharedRank} onChange={e => setSharedRankAndSync(parseInt(e.target.value))}
               className="text-base font-bold px-3 py-2.5 rounded-md bg-input border border-border text-text focus:border-gold/30 transition-colors w-full">
               {RANK_TIERS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
             </select>
@@ -128,8 +128,8 @@ export function RolePreferenceEditor() {
             <RankBadge value={prefs[0]?.peakRank || 0} size={52} />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-xs font-semibold text-text-muted mb-1.5 tracking-wider uppercase">历史最高段位</div>
-            <select value={prefs[0]?.peakRank || 0}
+            <label htmlFor="player-peak-rank" className="account-label">历史最高段位</label>
+            <select id="player-peak-rank" value={prefs[0]?.peakRank || 0}
               onChange={e => { const v = parseInt(e.target.value); setPeakRank("all", v); }}
               className="text-base font-bold px-3 py-2.5 rounded-md bg-input border border-border text-text focus:border-gold/30 transition-colors w-full">
               {RANK_TIERS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
@@ -138,13 +138,8 @@ export function RolePreferenceEditor() {
         </div>
       </div>
 
-      {/* ── 分隔线 ── */}
-      <div className="my-6 h-px bg-gradient-to-r from-transparent via-border to-transparent" />
+      <h2 className="dossier-subheading">分路配置与英雄战力</h2>
 
-      {/* ── 分路配置 & 英雄战力 ── */}
-      <div className="section-title">分路配置 & 英雄战力</div>
-
-      {/* 分路优先级排序 — 参考 #1 结构风格 */}
       <div className="mb-5">
         <div className="text-xs font-semibold text-text-muted tracking-wider uppercase mb-3">分路优先级排序</div>
         <div className="flex flex-col gap-1.5">
@@ -154,6 +149,7 @@ export function RolePreferenceEditor() {
               <span className="text-gold-light font-bold text-sm w-5 shrink-0 text-right flex items-center">{p.preferenceRank}</span>
               <button
                 onClick={() => setActiveTab(p.roleType)}
+                aria-pressed={activeTab === p.roleType}
                 className={`flex items-center gap-2 px-3 py-2.5 rounded-md text-sm font-semibold shrink-0 transition-all flex-1 border
                   ${activeTab === p.roleType
                     ? "bg-card text-gold-light border-gold/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
@@ -191,7 +187,6 @@ export function RolePreferenceEditor() {
             }}>{formatLanePowerRank(calculateLanePowerRank(activeHeroes))}段</span>
           </div>
 
-          {/* 英雄战力 — 参考 #2 卡片风格 */}
           {activeHeroes.length > 0 ? (
             <div className="flex flex-col gap-2 mb-4">
               {activeHeroes.map((h, idx) => (
@@ -269,6 +264,6 @@ export function RolePreferenceEditor() {
           {saving ? "保存中..." : "保存配置"}
         </button>
       </div>
-    </div>
+    </section>
   );
 }

@@ -1,6 +1,6 @@
-# Selected automatically by scripts/compose.mjs when STORAGE_MODE=rclone.
+# rclone 模式通过 .env 的 COMPOSE_FILE 叠加本内部挂载文件。
 # Host paths must already exist on the active mount; Docker must not create them.
-x-oss-data-path: ${OSS_DATA_PATH:?Set OSS_DATA_PATH or use scripts/compose.mjs}
+x-oss-data-path: ${OSS_DATA_PATH:?Set OSS_DATA_PATH to a dedicated directory on the active rclone mount}
 
 services:
   storage-init:

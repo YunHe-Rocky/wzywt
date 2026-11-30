@@ -159,7 +159,7 @@ export async function getMatchDetail(tournamentId: number, matchId: number) {
         },
       },
       screenshots: { orderBy: { type: "asc" }, select: { id: true, type: true, originalFilename: true, mimeType: true, size: true, sha256: true, revision: true, recognitionStatus: true, createdAt: true } },
-      recognitions: { orderBy: { createdAt: "desc" }, take: 1, select: { id: true, status: true, engine: true, evidenceRevision: true, normalizedResult: true, warnings: true, errorCode: true, attemptCount: true, availableAt: true, heartbeatAt: true, createdAt: true, finishedAt: true } },
+      recognitions: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1, select: { id: true, status: true, engine: true, evidenceRevision: true, normalizedResult: true, warnings: true, errorCode: true, attemptCount: true, availableAt: true, heartbeatAt: true, createdAt: true, finishedAt: true } },
       disputes: { where: { createdById: user.userId }, orderBy: { createdAt: "desc" }, take: 20 },
     },
   });

@@ -4,7 +4,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 
 const baseUrl = process.env.E2E_BASE_URL || "http://localhost:8001";
-const browserPath = process.env.E2E_BROWSER_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const browserPath = process.env.E2E_BROWSER_PATH || undefined;
 const artifactDir = path.resolve(".cache/test-artifacts/human-factors-regression");
 await mkdir(artifactDir, { recursive: true });
 const confirmationPayloads = [];
@@ -79,7 +79,7 @@ const matchFixture = {
       size: 1024 * 450,
       recognitionStatus: "COMPLETED",
     })),
-    recognition: { status: "COMPLETED", normalizedResult: { version: 2, players: staleRecognitionPlayers }, warnings: [], errorCode: null },
+    recognition: { status: "COMPLETED", evidenceRevision: 1, normalizedResult: { version: 2, players: staleRecognitionPlayers }, warnings: [], errorCode: null },
     disputes: [],
   },
   access: { canManage: true, isSuperAdmin: true, currentUserId: 1 },
@@ -281,27 +281,6 @@ try {
   assert.equal(await page.locator(".match-result-table tbody tr:not(.match-result-team-heading)").first().evaluate((element) => getComputedStyle(element).display), "grid", "mobile result rows must use the adaptive record layout");
   const currentWorkflowStep = page.locator('[aria-current="step"]');
   assert.match((await currentWorkflowStep.innerText()).replace(/\s+/g, " "), /提交/, "confirmed match must highlight submit as the next step");
-  const participationRateInput = page.getByLabel("红方 1参团率（%）");
-  assert.equal(await participationRateInput.inputValue(), "65", "canonical 0.65 participation rate must display as 65 percent");
-  await participationRateInput.fill("63");
-  const nicknameInput = page.getByLabel("红方 1游戏昵称");
-  await nicknameInput.fill("刷新恢复测试");
-  await page.waitForTimeout(700);
-  const storedDraft = await page.evaluate(() => window.localStorage.getItem("wzywt:match-draft:v1:1:1"));
-  assert.ok(storedDraft?.includes("刷新恢复测试"), "edited match fields must be saved to the account-scoped draft");
-  assert.equal(await page.evaluate(() => window.localStorage.getItem("wzywt:match-draft:v1:2:1")), null, "another account key must not receive this draft");
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await waitReady(page);
-  assert.equal(await page.getByLabel("红方 1游戏昵称").inputValue(), "刷新恢复测试", "refresh must restore a compatible local draft");
-  assert.equal(await page.getByLabel("红方 1参团率（%）").inputValue(), "63", "percentage edits must survive local draft restoration");
-  assert.match(await page.getByRole("status").filter({ hasText: "已恢复" }).first().innerText(), /已恢复/, "draft restoration must be announced");
-
-  const firstTab = page.getByRole("tab").first();
-  await firstTab.focus();
-  await page.keyboard.press("ArrowRight");
-  const tabKeyboardMoved = await page.getByRole("tab").nth(1).evaluate((element) => element === document.activeElement);
-  reports.push({ label: "keyboard-match-tabs", tabKeyboardMoved });
-
   const submitTrigger = page.getByRole("button", { name: "正式提交并锁定" });
   await submitTrigger.click();
   const confirmDialog = page.getByRole("alertdialog", { name: "正式提交并锁定比赛档案？" });
@@ -330,6 +309,27 @@ try {
     }
   }
   reports.push({ label: "keyboard-confirm-dialog", initialFocusOnCancel, closedOnEscape: true, focusReturned: confirmationFocusReturned });
+
+  const participationRateInput = page.getByLabel("红方 1参团率（%）");
+  assert.equal(await participationRateInput.inputValue(), "65", "canonical 0.65 participation rate must display as 65 percent");
+  await participationRateInput.fill("63");
+  const nicknameInput = page.getByLabel("红方 1游戏昵称");
+  await nicknameInput.fill("刷新恢复测试");
+  await page.waitForTimeout(700);
+  const storedDraft = await page.evaluate(() => window.localStorage.getItem("wzywt:match-draft:v1:1:1"));
+  assert.ok(storedDraft?.includes("刷新恢复测试"), "edited match fields must be saved to the account-scoped draft");
+  assert.equal(await page.evaluate(() => window.localStorage.getItem("wzywt:match-draft:v1:2:1")), null, "another account key must not receive this draft");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await waitReady(page);
+  assert.equal(await page.getByLabel("红方 1游戏昵称").inputValue(), "刷新恢复测试", "refresh must restore a compatible local draft");
+  assert.equal(await page.getByLabel("红方 1参团率（%）").inputValue(), "63", "percentage edits must survive local draft restoration");
+  assert.match(await page.getByRole("status").filter({ hasText: "已恢复" }).first().innerText(), /已恢复/, "draft restoration must be announced");
+
+  const firstTab = page.getByRole("tab").first();
+  await firstTab.focus();
+  await page.keyboard.press("ArrowRight");
+  const tabKeyboardMoved = await page.getByRole("tab").nth(1).evaluate((element) => element === document.activeElement);
+  reports.push({ label: "keyboard-match-tabs", tabKeyboardMoved });
 
   const menuButton = page.locator('button[aria-label$="用户菜单"]').first();
   if (await menuButton.count()) {

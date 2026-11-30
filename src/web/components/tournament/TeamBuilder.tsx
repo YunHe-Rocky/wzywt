@@ -10,6 +10,7 @@ import {
   getTournamentPicks,
   updateTournamentPick,
 } from "@/features/tournaments/client/api";
+import type { SplitResult } from "./TournamentDetail.types";
 
 interface SkillEffect { skillIndex: number; skillName: string; type: string; base: number[]; bonuses: { stat: string; ratio: number }[]; }
 interface HeroDetail { id: number; name: string; meta: { imageUrl: string; title: string; heroType?: number }; effects: SkillEffect[]; }
@@ -17,7 +18,7 @@ interface HeroDetail { id: number; name: string; meta: { imageUrl: string; title
 export function TeamBuilder({
   tournamentId, teamRed, teamBlue, players, currentUserId, isOwner,
 }: {
-  tournamentId: number; teamRed: { userId: number; roleType: string }[]; teamBlue: { userId: number; roleType: string }[];
+  tournamentId: number; teamRed: SplitResult["teamRed"]; teamBlue: SplitResult["teamBlue"];
   players: { userId: number; username: string; isTemp?: boolean }[]; currentUserId: number; isOwner: boolean;
 }) {
   const [picks, setPicks] = useState<Record<number, { heroId: number; heroName: string; equipIds: number[] }>>({});
@@ -82,23 +83,24 @@ export function TeamBuilder({
     </div>
   );
 
-  const renderTeam = (members: { userId: number; roleType: string }[], teamName: string, color: string) => (
+  const renderTeam = (members: SplitResult["teamRed"], teamName: string, color: string) => (
     <div key={teamName} style={{ flex: 1, minWidth: 300 }}>
       <h3 style={{ fontSize: 16, fontWeight: 700, color, margin: "0 0 4px", textAlign: "center" }}>{teamName === "red" ? "🔴 红队" : "🔵 蓝队"}</h3>
       {members.map(p => {
+        const lane = p.assignedRole ?? p.roleType;
         const player = playerMap.get(p.userId); const pick = picks[p.userId];
         const canEdit = (p.userId === currentUserId) || (isOwner && myTeam === teamName && player?.isTemp);
         const detail = details[p.userId];
         return (
           <div key={p.userId} className="card" style={{ padding: 12, marginBottom: 8 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-              <span style={{ padding: "2px 8px", borderRadius: 4, fontSize: 11, fontWeight: 600, background: ROLE_COLORS[p.roleType] + "18", color: ROLE_COLORS[p.roleType] }}>{ROLE_LABELS[p.roleType]}</span>
+              <span style={{ padding: "2px 8px", borderRadius: 4, fontSize: 11, fontWeight: 600, background: ROLE_COLORS[lane] + "18", color: ROLE_COLORS[lane] }}>{ROLE_LABELS[lane]}</span>
               <span style={{ fontSize: 13, fontWeight: 600 }}>{player?.username || "?"}</span>
               {player?.isTemp && <span style={{ fontSize: 10, color: "var(--text-muted)", background: "var(--bg-hover)", padding: "1px 5px", borderRadius: 3 }}>补位</span>}
               {pick?.heroId > 0 && <span style={{ fontSize: 13, fontWeight: 700, color: "var(--gold)", marginLeft: "auto" }}>{pick.heroName}</span>}
               {pick?.equipIds && pick.equipIds.length > 0 && <span style={{ fontSize: 10, color: "var(--text-muted)", marginLeft: 4 }}>{pick.equipIds.length}件{pick.equipIds.length > 6 ? "(24格)" : ""}</span>}
             </div>
-            {canEdit && <div style={{ marginBottom: 8 }}><HeroSelect roleType={p.roleType} value={String(pick?.heroId || "")} onChange={(id, name) => onHero(p.userId, id, name)} /></div>}
+            {canEdit && <div style={{ marginBottom: 8 }}><HeroSelect roleType={lane} value={String(pick?.heroId || "")} onChange={(id, name) => onHero(p.userId, id, name)} /></div>}
             {canEdit && <EquipSelect value={pick?.equipIds || []} onChange={ids => save(p.userId, { equipIds: ids })} />}
             {/* 展示队友的出装 */}
             {!canEdit && pick?.equipIds && pick.equipIds.length > 0 && (

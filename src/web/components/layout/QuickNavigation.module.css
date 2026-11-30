@@ -1,0 +1,141 @@
+.trigger {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--mast-muted);
+  background: transparent;
+  font: 520 .84rem/1.4 var(--font-body);
+  white-space: nowrap;
+}
+
+.trigger:hover { color: white; background: #263049; }
+.heading button:hover { background: var(--bg-hover); }
+.trigger kbd {
+  padding: 1px 4px;
+  border: 1px solid #566078;
+  border-radius: 4px;
+  color: #d3d9e7;
+  font: 500 .66rem/1.45 var(--font-data);
+}
+
+:global(body):has(.dialog[open]) { overflow: hidden; }
+.dialog {
+  position: fixed;
+  inset: 0;
+  width: min(460px, calc(100% - 32px));
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--bg-card);
+  color: var(--ink);
+  box-shadow: 0 36px 90px #17224d49, 0 3px 14px #17224d25;
+  overflow: hidden;
+}
+.dialog::backdrop { background: rgb(16 25 54 / 55%); }
+.dialog[open] { animation: arrive .16s ease-out; }
+.panel {
+  display: flex;
+  flex-direction: column;
+  max-height: min(640px, calc(100dvh - 32px));
+  border-top: 4px solid var(--accent);
+}
+.heading, .option, .search, .hints { display: flex; align-items: center; }
+.heading { justify-content: space-between; gap: 12px; padding: 9px 14px 3px 22px; }
+.heading h2 { margin: 0; font: 790 1.35rem/1.35 var(--font-display); }
+.heading button { min-width: 44px; min-height: 44px; border-radius: 5px; font-size: .82rem; }
+.search {
+  flex: none;
+  gap: 10px;
+  margin: 3px 18px 10px;
+  padding-inline: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #f6f7fe;
+}
+.search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.search svg { color: var(--text-secondary); flex: none; }
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 500 1rem/1.4 var(--font-body);
+}
+.search input:focus { outline: 0; box-shadow: none; }
+.results {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: 8px;
+  scrollbar-color: #b5bdd9 transparent;
+}
+.option {
+  min-height: 46px;
+  gap: 12px;
+  padding: 5px 13px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+  font: 600 .94rem/1.4 var(--font-body);
+}
+.icon {
+  display: grid;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  color: var(--text-secondary);
+}
+.option[aria-selected="true"] { border-color: #bac2ff; background: #edf0ff; }
+.option[aria-selected="true"] .icon { background: var(--accent); color: #fff; border-radius: 5px; }
+.arrow { margin-inline-start: auto; visibility: hidden; }
+.option[aria-selected="true"] .arrow { visibility: visible; }
+@media (hover: hover) { .option:hover { background: #edf0ff; } }
+.empty { margin: 0; padding: 24px 20px; text-align: center; color: var(--text-muted); }
+.hints {
+  flex: none;
+  justify-content: flex-end;
+  gap: 18px;
+  padding: 8px 20px;
+  background: var(--paper);
+  border-top: 1px solid var(--border-light);
+  color: var(--text-muted);
+  font-size: .73rem;
+}
+@keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
+@media (max-width: 1150px) { .trigger kbd { display: none; } }
+@media (max-width: 1023px) {
+  .trigger span { display: none; }
+  .trigger { padding: 0; border-radius: 50%; }
+}
+@media (max-width: 600px) {
+  .dialog {
+    inset: auto 0 var(--keyboard-inset, 0px);
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px);
+    margin: 0;
+    border-radius: 16px 16px 0 0;
+  }
+  .panel {
+    max-height: min(76dvh, 630px, calc(var(--visible-height, 100dvh) - 8px));
+    padding: 0 env(safe-area-inset-right, 0px) calc(9px + env(safe-area-inset-bottom, 0px)) env(safe-area-inset-left, 0px);
+  }
+  .option { min-height: 50px; }
+  .hints { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .dialog[open] { animation: none; } }

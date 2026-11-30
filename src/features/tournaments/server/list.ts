@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { effectiveTournamentStatus } from "@/features/tournaments/model";
 import { prisma } from "@/lib/db";
 
 const LOBBY_PAGE_SIZE = 20;
@@ -8,9 +9,15 @@ const lobbySelect = {
   code: true,
   deadline: true,
   status: true,
+  splitResult: true,
   admins: { select: { userId: true, role: true } },
   _count: { select: { players: { where: { isSpectator: false } } } },
 } satisfies Prisma.TournamentSelect;
+
+function roomSummary<T extends { status: string; splitResult: Prisma.JsonValue }>(row: T) {
+  const { splitResult, ...room } = row;
+  return { ...room, status: effectiveTournamentStatus(room.status, splitResult !== null) };
+}
 
 function parseCursor(value: unknown): number | undefined {
   if (value === undefined || value === null || value === "") return undefined;
@@ -25,7 +32,7 @@ function pageResult<T extends { id: number }>(rows: T[]) {
 }
 
 export async function listPublicTournaments(limit = 6) {
-  return prisma.tournament.findMany({
+  const rows = await prisma.tournament.findMany({
     where: {
       isPublic: true,
       status: "recruiting",
@@ -38,12 +45,14 @@ export async function listPublicTournaments(limit = 6) {
       code: true,
       deadline: true,
       status: true,
+      splitResult: true,
       announcement: true,
       _count: { select: { players: { where: { isSpectator: false } } } },
     },
     orderBy: [{ deadline: "asc" }, { id: "asc" }],
     take: Math.max(1, Math.min(limit, 100)),
   });
+  return rows.map(roomSummary);
 }
 
 export async function listTournamentLobbyForUser(
@@ -83,8 +92,8 @@ export async function listTournamentLobbyForUser(
   const mine = pageResult(mineRows);
   const publicPage = pageResult(publicRows);
   return {
-    tournaments: mine.items,
-    publicTournaments: publicPage.items,
+    tournaments: mine.items.map(roomSummary),
+    publicTournaments: publicPage.items.map(roomSummary),
     nextCursors: { tournaments: mine.nextCursor, publicTournaments: publicPage.nextCursor },
   };
 }

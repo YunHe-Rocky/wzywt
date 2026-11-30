@@ -106,11 +106,11 @@ try {
     throw new Error(`Archive panel missing after tab click; url=${page.url()}; errors=${JSON.stringify(consoleErrors)}; text=${bodyText}`);
   }
   const createResponsePromise = page.waitForResponse((response) => response.url().endsWith(`/api/tournaments/${tournament.id}/matches`) && response.request().method() === "POST");
-  await page.getByRole("button", { name: "创建比赛档案" }).click();
+  await page.getByRole("button", { name: "建立比赛档案" }).click();
   const createResponse = await createResponsePromise;
   assert.equal(createResponse.status(), 201);
   const matchId = (await createResponse.json()).match.id;
-  const matchLink = page.getByRole("link", { name: "查看档案" });
+  const matchLink = page.getByRole("link", { name: "打开档案" });
   await matchLink.waitFor();
   const matchNavigation = page.waitForURL(`**/tournaments/${tournament.id}/matches/${matchId}`);
   await matchLink.click();
@@ -127,7 +127,10 @@ try {
     assert.equal(response.status(), 200, `screenshot upload failed: ${await response.text()}`);
   }
   const recognizeResponse = page.waitForResponse((response) => response.url().endsWith("/recognitions") && response.request().method() === "POST", { timeout: 30_000 });
-  await page.getByRole("button", { name: "启动 OCR" }).click();
+  assert.ok(await page.getByRole("button", { name: "保存复核结果" }).isDisabled());
+  const startRecognition = page.getByRole("button", { name: "开始识别" });
+  if (!await startRecognition.isVisible()) await page.locator("summary").filter({ hasText: "数据依据" }).click();
+  await startRecognition.click();
   assert.equal((await recognizeResponse).status(), 503, "production without OCR must fail closed");
   const persistedPlayers = await prisma.matchPlayer.findMany({ where: { matchId }, orderBy: [{ side: "desc" }, { slot: "asc" }] });
   await prisma.$transaction(async (tx) => {
@@ -141,11 +144,12 @@ try {
         data: { matchPlayerId: player.id, damageDealt: 1000 + index, damageTaken: 900 + index, gold: 800 + index, participationRate: 0.5, damageConversionRate: 1.2, damageTakenPerDeath: 400 + index, jungleGold: 100 + index, minionKills: 20 + index, kills: index + 1, deaths: 1, assists: 2, controlScore: 3.5, healing: 100 + index, towerDamage: 200 + index },
       });
     }
-    await tx.matchRecognition.create({ data: { matchId, status: "COMPLETED", engine: "e2e-fixture", startedById: users[0].id, normalizedResult: { version: 1, consistencyStatus: "PASS", players: [] }, warnings: [], startedAt: new Date(), finishedAt: new Date() } });
+    const { evidenceRevision } = await tx.internalMatch.findUniqueOrThrow({ where: { id: matchId }, select: { evidenceRevision: true } });
+    await tx.matchRecognition.create({ data: { matchId, status: "COMPLETED", evidenceRevision, engine: "e2e-fixture", startedById: users[0].id, normalizedResult: { version: 1, consistencyStatus: "PASS", players: [] }, warnings: [], startedAt: new Date(), finishedAt: new Date() } });
     await tx.matchScreenshot.updateMany({ where: { matchId }, data: { recognitionStatus: "COMPLETED" } });
     await tx.internalMatch.update({ where: { id: matchId }, data: { status: "WAITING_CONFIRMATION", consistencyStatus: "PASS", consistencyDetails: { source: "e2e-fixture-after-fail-closed-check" } } });
     const redRoom = await tx.tacticRoom.findUniqueOrThrow({ where: { matchId_side: { matchId, side: "red" } } });
-    const tacticLayer = await tx.tacticLayer.create({ data: { roomId: redRoom.id, name: "开局协同", sortOrder: 0, startTime: 0, endTime: 240, createdById: users[0].id } });
+    const tacticLayer = await tx.tacticLayer.findFirstOrThrow({ where: { roomId: redRoom.id }, orderBy: { sortOrder: "asc" } });
     await tx.tacticRoute.createMany({ data: [
       { layerId: tacticLayer.id, ownerMemberId: users[0].id, colorKey: "crimson", geometry: { version: 1, arrow: true, points: [{ x: 0.15, y: 0.8 }, { x: 0.42, y: 0.55 }] } },
       { layerId: tacticLayer.id, ownerMemberId: users[1].id, colorKey: "azure", geometry: { version: 1, arrow: true, points: [{ x: 0.2, y: 0.75 }, { x: 0.48, y: 0.5 }] } },
@@ -153,7 +157,7 @@ try {
   });
   await page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 });
   await waitReady(page);
-  await page.getByText("PASS", { exact: true }).waitFor();
+  await page.getByText("一致性通过", { exact: true }).waitFor();
   const tacticUrl = `${baseUrl}/api/tournaments/${tournament.id}/matches/${matchId}/tactics/red`;
   const ownerPrivateResponse = await context.request.get(tacticUrl);
   const ownerPrivateRoom = await ownerPrivateResponse.json();
@@ -188,18 +192,18 @@ try {
   assert.equal((await routeResponse).status(), 200);
   await page.goto(`${baseUrl}/tournaments/${tournament.id}/matches/${matchId}`, { waitUntil: "domcontentloaded", timeout: 60_000 });
   await waitReady(page);
-  await page.getByText("PASS", { exact: true }).waitFor();
+  await page.getByText("一致性通过", { exact: true }).waitFor();
   const confirmResponse = page.waitForResponse((response) => response.url().endsWith("/confirmation") && response.request().method() === "PUT");
-  await page.getByRole("button", { name: "确认全部数据" }).click();
+  await page.getByRole("button", { name: "保存复核结果" }).click();
   assert.equal((await confirmResponse).status(), 200);
-  await page.getByText("CONFIRMED", { exact: true }).waitFor();
+  await page.getByText("已确认，待正式提交", { exact: true }).waitFor();
   const submitResponse = page.waitForResponse((response) => response.url().endsWith("/submit") && response.request().method() === "POST");
   await page.getByRole("button", { name: "正式提交并锁定" }).click();
   const submitDialog = page.getByRole("alertdialog", { name: "正式提交并锁定比赛档案？" });
   await submitDialog.waitFor();
   await submitDialog.getByRole("button", { name: "确认提交并锁定" }).click();
   assert.equal((await submitResponse).status(), 200);
-  await page.getByText("SUBMITTED", { exact: true }).waitFor();
+  await page.getByText("已正式提交", { exact: true }).waitFor();
   await expectNoHorizontalOverflow(page, "desktop match");
 
   const screenshotResponse = await context.request.get(`${baseUrl}/api/tournaments/${tournament.id}/matches/${matchId}/screenshots/DATA`);
@@ -211,7 +215,7 @@ try {
   assert.equal(memberReviewRoom.access.canDraw, false);
   assert.equal(memberReviewRoom.room.layers[0].routes.length, 2, "正式提交赛果后队员才可读取队友标注");
   await privacyContext.close();
-  await page.getByRole("link", { name: "进入红方战术室" }).click();
+  await page.getByRole("link", { name: "进入本队战术室" }).click();
   await waitReady(page);
   await page.getByText("复盘已公开", { exact: true }).waitFor();
   await page.getByRole("slider", { name: "比赛时间" }).fill("120");
@@ -228,7 +232,7 @@ try {
   await page.locator('textarea[name="content"]').fill("先拉开阵型，再利用控制链完成反打。");
   await page.locator('input[name="tournamentId"]').fill(String(tournament.id));
   await page.locator('input[name="matchId"]').fill(String(matchId));
-  await page.locator('input[name="video"]').setInputFiles("artifacts/promotional-video/yanwu-arena-promo-1080p.mp4");
+  await page.locator('input[name="video"]').setInputFiles("tools/promotional-video/yanwu-arena-promo-1080p.mp4");
   const publishResponse = page.waitForResponse((response) => response.url().endsWith("/api/combat-posts") && response.request().method() === "POST");
   await page.getByRole("button", { name: "发布动态" }).click();
   const published = await publishResponse;
@@ -242,7 +246,7 @@ try {
   await page.waitForLoadState("domcontentloaded");
   const videoResponse = await context.request.get(`${baseUrl}/api/combat-posts/${postId}/video`, { headers: { Range: "bytes=0-3" } });
   assert.equal(videoResponse.status(), 206);
-  const videoSize = (await stat("artifacts/promotional-video/yanwu-arena-promo-1080p.mp4")).size;
+  const videoSize = (await stat("tools/promotional-video/yanwu-arena-promo-1080p.mp4")).size;
   assert.equal(videoResponse.headers()["content-range"], `bytes 0-3/${videoSize}`);
   await page.getByRole("button", { name: /^点赞/ }).click();
   await page.locator('.comment-form textarea[name="content"]').fill("这段复盘的进场时机说明很清楚。");

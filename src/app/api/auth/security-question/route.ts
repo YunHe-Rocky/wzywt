@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { authenticate, hashPassword } from "@/lib/auth";
 import { getSession } from "@/lib/session";
+import { normalizeSecurityAnswer } from "@/features/auth/model";
 import { tryReadJsonRequest } from "@/lib/request-validation";
 
 const PRESET_QUESTIONS = [
@@ -49,16 +50,15 @@ async function handlePOST(req: NextRequest) {
   if (!body.ok) return body.response;
   const securityQuestion = typeof body.value.securityQuestion === "string" ? body.value.securityQuestion : "";
   const customQuestion = typeof body.value.customQuestion === "string" ? body.value.customQuestion : "";
-  const securityAnswer = typeof body.value.securityAnswer === "string" ? body.value.securityAnswer : "";
+  const securityAnswer = normalizeSecurityAnswer(body.value.securityAnswer);
 
-  if (!securityQuestion || !securityAnswer) {
-    return NextResponse.json({ error: "请填写所有字段" }, { status: 400 });
-  }
+  if (!securityQuestion) return NextResponse.json({ error: "请选择安全问题" }, { status: 400 });
+  if (!securityAnswer) return NextResponse.json({ error: "安全答案不能为空且不能超过 72 字节" }, { status: 400 });
 
   let finalQuestion: string;
   if (securityQuestion === "__custom__") {
-    if (!customQuestion || customQuestion.trim().length < 2) {
-      return NextResponse.json({ error: "请填写自定义安全问题" }, { status: 400 });
+    if (!customQuestion || customQuestion.trim().length < 2 || customQuestion.trim().length > 255) {
+      return NextResponse.json({ error: "自定义安全问题长度应为 2-255 个字符" }, { status: 400 });
     }
     finalQuestion = customQuestion.trim();
   } else if (!PRESET_QUESTIONS.includes(securityQuestion)) {

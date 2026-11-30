@@ -110,10 +110,11 @@ http {
   newsPrepared = true;
   const env = { ...process.env, NODE_ENV: "production", PUBLIC_ORIGIN: origin, E2E_BASE_URL: origin,
     DEPLOY_ENVIRONMENT: local ? "local" : "production",
+    TRUSTED_PROXY_CIDRS: local ? "" : "127.0.0.1/32",
     APP_RELEASE_ID: "", REDIS_URL: "", REDIS_REQUIRED: "0", SESSION_COOKIE_SECURE: "",
     MEDIA_STORAGE_DIR: join(directory, "media"), AVATAR_DIR: join(directory, "avatars"),
     ...(!local ? { NODE_EXTRA_CA_CERTS: cert } : {}) };
-  background(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "8001"], "next", env);
+  background(process.execPath, ["scripts/runtime/web-server.mjs", "-H", "127.0.0.1", "-p", "8001"], "next", env);
   if (!local) {
     await run(nginx, ["-p", `${directory.replaceAll("\\", "/")}/`, "-c", config, "-t"]);
     background(nginx, ["-p", `${directory.replaceAll("\\", "/")}/`, "-c", config, "-g", "daemon off;"], "nginx", env);
@@ -128,7 +129,7 @@ http {
     await new Promise((done) => setTimeout(done, 500));
   }
   if (!healthy) throw new Error("Test entry readiness timed out");
-  await run(process.execPath, ["scripts/public-entry-smoke.mjs", origin, "development"], { env });
+  await run(process.execPath, ["scripts/deployment/public-entry-smoke.mjs", origin, "development"], { env });
   await run(process.execPath, ["tests/e2e/ci-auth-resource-regression.mjs"], { env });
   await run(process.execPath, ["tests/e2e/login-transition-regression.mjs"], { env });
   await run(process.execPath, ["tests/e2e/room-profile-regression.mjs"], { env });

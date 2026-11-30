@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from "crypto";
-import { isIP } from "node:net";
+import { verifiedRequestIp } from "./request-ip";
+import { ServiceError } from "./service-error";
+export { normalizeRequestIp } from "./request-ip";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 
@@ -18,17 +20,10 @@ function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-export function normalizeRequestIp(value: string | null): string {
-  const candidate = value?.trim().toLowerCase();
-  if (!candidate || candidate.length > 64 || candidate.includes(",")) return "unknown";
-  if (candidate.startsWith("::ffff:") && isIP(candidate.slice(7)) === 4) return candidate.slice(7);
-  return isIP(candidate) ? candidate : "unknown";
-}
-
 export function getRequestIp(headers: Headers): string {
-  // The production app is loopback-only and trusts the single edge Nginx to
-  // overwrite X-Real-IP. Never select a client-controlled left-most XFF value.
-  return normalizeRequestIp(headers.get("x-real-ip"));
+  const ip = verifiedRequestIp(headers);
+  if (!ip) throw new ServiceError("SERVICE_UNAVAILABLE", "请求入口配置暂不可用，请联系管理员");
+  return ip;
 }
 
 async function consumeLimit(scope: string, key: string, maxAttempts: number): Promise<void> {

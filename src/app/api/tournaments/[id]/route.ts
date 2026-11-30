@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import { authenticate } from "@/lib/auth";
 import {
   canViewTournamentMemberIdentity,
+  effectiveTournamentStatus,
   normalizeTournamentDraft,
   parsePositiveInteger,
   TournamentValidationError,
@@ -63,6 +64,7 @@ async function handleGET(req: NextRequest, props: { params: Promise<{ id: string
     return NextResponse.json({ error: "你不在该赛事中" }, { status: 403 });
   }
 
+  const status = effectiveTournamentStatus(tournament.status, tournament.splitResult !== null);
   if (!isPlayer) {
     return NextResponse.json({
       tournament: {
@@ -70,7 +72,7 @@ async function handleGET(req: NextRequest, props: { params: Promise<{ id: string
         name: tournament.name,
         code: tournament.code,
         deadline: tournament.deadline,
-        status: tournament.status,
+        status,
         isPublic: tournament.isPublic,
         announcement: tournament.announcement,
         splitResult: null,
@@ -88,6 +90,7 @@ async function handleGET(req: NextRequest, props: { params: Promise<{ id: string
   return NextResponse.json({
     tournament: {
       ...tournament,
+      status,
       playerCount: tournament._count.players,
     },
     splitResult: tournament.splitResult,

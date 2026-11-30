@@ -1,13 +1,75 @@
-# Topology only. scripts/compose.mjs calls the shared runtime configuration and
-# supplies it as an in-memory override. Use that entrypoint for deployment.
+# 用户配置放在同目录 .env；可直接运行 docker compose up -d。
+# Compose 负责插值、服务依赖、持久卷与资源限额；Node.js 仅做容器内部适配。
 name: ${COMPOSE_PROJECT_NAME:-wzywt}
-x-managed-runtime: ${WZYWT_COMPOSE_MANAGED:?Use node scripts/compose.mjs to supply runtime configuration}
 
 x-logging: &logging
   driver: json-file
   options:
     max-size: "10m"
     max-file: "3"
+
+# 应用数据库账户；root 密码只在 mysql 服务内声明。
+x-database-environment: &database-environment
+  APP_RUNTIME: docker
+  MYSQL_MODE: "${MYSQL_MODE:-container}"
+  MYSQL_HOST: "${MYSQL_HOST:-mysql}"
+  MYSQL_PORT: "${MYSQL_PORT:-3306}"
+  MYSQL_DATABASE: "${MYSQL_DATABASE:-wzywt}"
+  MYSQL_USER: "${MYSQL_USER:-wzywt}"
+  MYSQL_PASSWORD: "${MYSQL_PASSWORD:-}"
+  APP_RELEASE_ID: "${APP_RELEASE_ID:-local}"
+  TZ: "${TZ:-Asia/Shanghai}"
+
+# 显式白名单：不把整份 .env、原生 DATABASE_URL 或数据库 root 凭据交给 Web/Cron。
+x-application-environment: &application-environment
+  <<: *database-environment
+  NODE_ENV: production
+  HOST: 0.0.0.0
+  PORT: "8001"
+  REDIS_URL: redis://redis:6379/0
+  REDIS_REQUIRED: "1"
+  MEDIA_STORAGE_DIR: /app/data/media
+  AVATAR_DIR: /app/data/media/avatars
+  STORAGE_MODE: "${STORAGE_MODE:-volume}"
+  DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT:-local}"
+  PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-http://localhost:8001}"
+  SESSION_COOKIE_SECURE: "${SESSION_COOKIE_SECURE:-}"
+  SESSION_SECRET: "${SESSION_SECRET:-}"
+  TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
+  HEALTH_DETAILS_TOKEN: "${HEALTH_DETAILS_TOKEN:-}"
+  OCR_MODE: "${OCR_MODE:-off}"
+  MATCH_OCR_ENDPOINT: "${MATCH_OCR_ENDPOINT:-}"
+  MATCH_OCR_TOKEN: "${MATCH_OCR_TOKEN:-}"
+  MATCH_OCR_INTERNAL_HOST: "${MATCH_OCR_INTERNAL_HOST:-}"
+  MEDIA_USER_STORED_QUOTA_BYTES: "${MEDIA_USER_STORED_QUOTA_BYTES:-}"
+  MEDIA_USER_DAILY_QUOTA_BYTES: "${MEDIA_USER_DAILY_QUOTA_BYTES:-}"
+  MEDIA_GLOBAL_STORED_QUOTA_BYTES: "${MEDIA_GLOBAL_STORED_QUOTA_BYTES:-}"
+  MEDIA_MIN_FREE_BYTES: "${MEDIA_MIN_FREE_BYTES:-}"
+  COMBAT_VIDEO_UPLOAD_TIMEOUT_SECONDS: "${COMBAT_VIDEO_UPLOAD_TIMEOUT_SECONDS:-}"
+  COMBAT_VIDEO_MAX_SIZE_MB: "${COMBAT_VIDEO_MAX_SIZE_MB:-}"
+  COMBAT_VIDEO_MAX_DURATION_SECONDS: "${COMBAT_VIDEO_MAX_DURATION_SECONDS:-}"
+  # 软预算留空时由应用共享规则提供默认值。
+  RESOURCE_GOVERNOR_ENABLED: "${RESOURCE_GOVERNOR_ENABLED:-}"
+  RESOURCE_WEB_MEMORY_MB: "${RESOURCE_WEB_MEMORY_MB:-}"
+  RESOURCE_CRON_MEMORY_MB: "${RESOURCE_CRON_MEMORY_MB:-}"
+  RESOURCE_EXTERNAL_RPS: "${RESOURCE_EXTERNAL_RPS:-}"
+  RESOURCE_EXTERNAL_BURST: "${RESOURCE_EXTERNAL_BURST:-}"
+  RESOURCE_EXTERNAL_CONCURRENCY: "${RESOURCE_EXTERNAL_CONCURRENCY:-}"
+  RESOURCE_INTERNAL_CONCURRENCY: "${RESOURCE_INTERNAL_CONCURRENCY:-}"
+  RESOURCE_SUBSCRIPTION_CONCURRENCY: "${RESOURCE_SUBSCRIPTION_CONCURRENCY:-}"
+  RESOURCE_SUBSCRIPTION_MAX_SECONDS: "${RESOURCE_SUBSCRIPTION_MAX_SECONDS:-}"
+  RESOURCE_DRAIN_SECONDS: "${RESOURCE_DRAIN_SECONDS:-}"
+  RESOURCE_RECLAIM_SECONDS: "${RESOURCE_RECLAIM_SECONDS:-}"
+  RESOURCE_INTERNAL_QUEUE_LIMIT: "${RESOURCE_INTERNAL_QUEUE_LIMIT:-}"
+  RESOURCE_INTERNAL_MAX_WAIT_SECONDS: "${RESOURCE_INTERNAL_MAX_WAIT_SECONDS:-}"
+  RESOURCE_RECOVERY_SECONDS: "${RESOURCE_RECOVERY_SECONDS:-}"
+  RESOURCE_LOG_SECONDS: "${RESOURCE_LOG_SECONDS:-}"
+  RESOURCE_RECYCLE_SECONDS: "${RESOURCE_RECYCLE_SECONDS:-}"
+  SPLIT_WORKER_CONCURRENCY: "${SPLIT_WORKER_CONCURRENCY:-}"
+  SPLIT_WORKER_QUEUE_LIMIT: "${SPLIT_WORKER_QUEUE_LIMIT:-}"
+  SPLIT_WORKER_TIMEOUT_MS: "${SPLIT_WORKER_TIMEOUT_MS:-}"
+  SPLIT_WORKER_IDLE_SECONDS: "${SPLIT_WORKER_IDLE_SECONDS:-}"
+  SPLIT_WORKER_HEAP_MB: "${SPLIT_WORKER_HEAP_MB:-}"
 
 x-app: &app
   image: wzywt:${APP_RELEASE_ID:-local}
@@ -31,6 +93,9 @@ x-app-dependencies: &app-dependencies
     required: false
   redis:
     condition: service_healthy
+  ocr:
+    condition: service_healthy
+    required: false
   storage-init:
     condition: service_completed_successfully
   migrate:
@@ -38,9 +103,43 @@ x-app-dependencies: &app-dependencies
 
 services:
   mysql:
-    profiles: [mysql]
+    profiles: [mysql-container]
     image: ${MYSQL_IMAGE:-mysql:8.4}
     restart: unless-stopped
+    mem_limit: ${MYSQL_MEMORY_LIMIT:-1g}
+    cpus: "${MYSQL_CPU_LIMIT:-1.0}"
+    pids_limit: 256
+    environment:
+      TZ: "${TZ:-Asia/Shanghai}"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:-wzywt}"
+      MYSQL_USER: "${MYSQL_USER:-wzywt}"
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-}"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-}"
+    # 在官方入口触碰持久卷前校验两种凭据；无需应用镜像、Node 或宿主源码挂载。
+    # 与 docker/validate-runtime.mjs 使用相同的占位／常见值拒绝规则。
+    entrypoint:
+      - /bin/bash
+      - -euc
+      - |
+        require_secret() {
+          local name="$$1" value="$$2" invalid=0
+          if (( $${#value} < 16 )); then invalid=1; fi
+          case "$${value,,}" in
+            *__generate_*|*changeme*|*change-me*|*change_me*|*example*|*password123*) invalid=1 ;;
+          esac
+          if [ "$$invalid" -eq 1 ]; then
+            printf '[mysql-config] %s must be a private value of at least 16 characters; configure .env before starting MySQL\n' "$$name" >&2
+            return 1
+          fi
+        }
+        require_secret MYSQL_ROOT_PASSWORD "$${MYSQL_ROOT_PASSWORD:-}"
+        require_secret MYSQL_PASSWORD "$${MYSQL_PASSWORD:-}"
+        exec docker-entrypoint.sh "$$@"
+      - --
+    command:
+      - mysqld
+      - "--innodb-buffer-pool-size=${MYSQL_BUFFER_POOL_SIZE:-256M}"
+      - "--max-connections=${MYSQL_MAX_CONNECTIONS:-50}"
     volumes:
       - mysql-data:/var/lib/mysql
     healthcheck:
@@ -51,11 +150,20 @@ services:
       start_period: 60s
     logging: *logging
 
-  # Short-lived client only: never starts a server or mounts database files.
+  # 一次性客户端只使用选定业务账户；不启动服务器或挂载活动数据库目录。
   mysql-client:
     profiles: [tools]
     image: ${MYSQL_IMAGE:-mysql:8.4}
     restart: "no"
+    mem_limit: ${MYSQL_CLIENT_MEMORY_LIMIT:-256m}
+    cpus: "${MYSQL_CLIENT_CPU_LIMIT:-1.0}"
+    pids_limit: 64
+    environment:
+      MYSQL_HOST: "${MYSQL_HOST:-mysql}"
+      MYSQL_PORT: "${MYSQL_PORT:-3306}"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:-wzywt}"
+      MYSQL_USER: "${MYSQL_USER:-wzywt}"
+      MYSQL_PWD: "${MYSQL_PASSWORD:-}"
     entrypoint: [sh, -ec]
     extra_hosts:
       - "host-machine:host-gateway"
@@ -67,6 +175,10 @@ services:
   redis:
     image: ${REDIS_IMAGE:-redis:7.4-alpine}
     restart: unless-stopped
+    mem_limit: ${REDIS_MEMORY_LIMIT:-768m}
+    cpus: "${REDIS_CPU_LIMIT:-0.5}"
+    pids_limit: 128
+    command: [redis-server, --appendonly, "yes", --maxmemory, "${REDIS_MAXMEMORY:-256mb}", --maxmemory-policy, noeviction]
     volumes:
       - redis-data:/data
     healthcheck:
@@ -76,15 +188,19 @@ services:
       retries: 12
     logging: *logging
 
-  # Only this short-lived job runs as root. No recursive ownership changes are
-  # needed: application processes create all files as uid/gid 1000 themselves.
+  # 只初始化固定目录；随后以应用用户验证读、写、重命名和头像目录就绪。
   storage-init:
     <<: *app
     user: "0:0"
     restart: "no"
+    mem_limit: ${STORAGE_INIT_MEMORY_LIMIT:-128m}
+    cpus: "${STORAGE_INIT_CPU_LIMIT:-0.5}"
+    pids_limit: 64
+    environment:
+      STORAGE_MODE: "${STORAGE_MODE:-volume}"
+      MEDIA_STORAGE_DIR: /app/data/media
     entrypoint: [node, docker/init-storage.mjs]
     command: []
-    # Drop to uid/gid 1000 before probing actual application-user I/O.
     cap_add: [CHOWN, FOWNER, DAC_OVERRIDE, SETUID, SETGID]
     volumes:
       - media:/app/data/media
@@ -94,14 +210,24 @@ services:
   migrate:
     <<: *app
     restart: "no"
+    mem_limit: ${MIGRATE_MEMORY_LIMIT:-512m}
+    cpus: "${MIGRATE_CPU_LIMIT:-1.0}"
+    pids_limit: 128
+    environment: *database-environment
     command: [migrate]
     depends_on:
       mysql:
         condition: service_healthy
         required: false
+      storage-init:
+        condition: service_completed_successfully
 
   web:
     <<: *app
+    mem_limit: ${WEB_MEMORY_LIMIT:-1g}
+    cpus: "${WEB_CPU_LIMIT:-2.0}"
+    pids_limit: 256
+    environment: *application-environment
     command: [web]
     ports:
       - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8001}:8001"
@@ -120,6 +246,10 @@ services:
 
   cron:
     <<: *app
+    mem_limit: ${CRON_MEMORY_LIMIT:-768m}
+    cpus: "${CRON_CPU_LIMIT:-1.0}"
+    pids_limit: 128
+    environment: *application-environment
     command: [cron]
     depends_on: *app-dependencies
     volumes:
@@ -132,16 +262,22 @@ services:
       timeout: 8s
       retries: 6
       start_period: 45s
-    # The worker drains active tasks for at most 300 seconds on SIGTERM.
+    # Worker 在 SIGTERM 后最多等待 300 秒排空任务。
     stop_grace_period: 310s
 
   ocr:
-    profiles: [ocr]
+    profiles: [ocr-container]
     image: wzywt-ocr:${APP_RELEASE_ID:-local}
     build:
       context: ./services/ocr
     init: true
     restart: unless-stopped
+    mem_limit: ${OCR_MEMORY_LIMIT:-2g}
+    cpus: "${OCR_CPU_LIMIT:-2.0}"
+    pids_limit: 128
+    environment:
+      TZ: "${TZ:-Asia/Shanghai}"
+      OCR_TOKEN: "${MATCH_OCR_TOKEN:-}"
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -154,9 +290,7 @@ services:
     stop_grace_period: 100s
     logging: *logging
 
-# Container MySQL, Redis and OCR have no published host ports. The manager
-# selects the mysql/ocr profiles; external services use their configured address.
-# host-machine maps the Docker host gateway, not the container's own loopback.
+# MySQL、Redis、OCR 无宿主端口。命名卷独立于容器生命周期，普通 down 不删除数据。
 volumes:
   mysql-data:
   redis-data:

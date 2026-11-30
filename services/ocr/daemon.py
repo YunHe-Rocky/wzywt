@@ -136,7 +136,7 @@ def prepare_owner(source, token, mode):
         os.chdir(source)
         os.execvpe(runuser, [runuser, "-u", account.pw_name, "--", "env",
                             f"PATH={env.get('PATH', '')}", f"OCR_PYTHON={sys.executable}",
-                            f"OCR_TOKEN_FILE={token}", "bash", str(source / "scripts/deploy-ocr.sh"), f"--{mode}"], env)
+                            f"OCR_TOKEN_FILE={token}", "bash", str(source / "scripts/deployment/deploy-ocr.sh"), f"--{mode}"], env)
     return account
 
 

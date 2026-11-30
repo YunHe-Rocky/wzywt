@@ -2,7 +2,21 @@ import { createRequire } from "node:module";
 
 const { loadEnvConfig } = createRequire(import.meta.url)("@next/env") as typeof import("@next/env");
 async function main(): Promise<void> {
-  loadEnvConfig(process.cwd());
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args.length === 1 && args[0] !== "--dev")) {
+    throw new Error("Expected no arguments or --dev for local development");
+  }
+  const dev = args[0] === "--dev";
+  if (dev && process.env.APP_RUNTIME === "docker") {
+    throw new Error("Docker jobs use production runtime; --dev is only for local source development");
+  }
+  const mode = dev ? "development" : process.env.NODE_ENV || "production";
+  if (!["development", "production", "test"].includes(mode)) {
+    throw new Error("NODE_ENV must be development, production or test");
+  }
+  // Decide before loading env files or importing modules that construct clients.
+  Object.assign(process.env, { NODE_ENV: mode });
+  loadEnvConfig(process.cwd(), mode === "development");
   process.env.APP_ROLE = "job";
   const { resourceGovernor } = await import("@/lib/resource-governor");
   const { runExclusiveTask } = await import("@/features/cron/task-lock");

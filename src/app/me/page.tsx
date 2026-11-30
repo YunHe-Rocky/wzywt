@@ -1,7 +1,5 @@
 "use client";
 
-import { PageHeading } from "@/web/components/arena/PageHeading";
-
 import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/features/auth/client";
@@ -9,7 +7,6 @@ import { protectedPageLoginRedirect } from "@/features/auth/redirect";
 import { RolePreferenceEditor } from "@/web/components/me/RolePreferenceEditor";
 import { AvatarUpload } from "@/web/components/me/AvatarUpload";
 import { GameProfileEditor } from "@/web/components/me/GameProfileEditor";
-import { PageEntrance } from "@/web/components/layout/PageEntrance";
 
 export default function MePage() {
   const { user, loaded } = useAuth();
@@ -41,33 +38,23 @@ export default function MePage() {
   }
 
   return (
-    <div className="page-shell page-shell--narrow flex flex-col gap-6">
-      <PageEntrance>
-        <PageHeading eyebrow="我的档案" title="个人空间" description="告诉队友你擅长什么。填好分路偏好和英雄战力，分队时更合拍。" icon="user" />
-      </PageEntrance>
-
-      <PageEntrance stagger={0.15}>
-        <div className="arena-profile-summary">
-          <AvatarUpload
-            avatar={avatar}
-            username={user?.username || "?"}
-            size={96}
-            onUpdated={setAvatar}
-          />
-          <div><h2>{user?.username || "召唤师"}</h2><p>今天想走哪一路？先把拿手的位置告诉队友。</p></div>
+    <div className="page-shell page-shell--wide player-dossier">
+      <header className="dossier-heading">
+        <h1>个人空间</h1>
+        <nav aria-label="档案目录"><a href="#game-identity">游戏身份</a><a href="#player-roles">分路与英雄</a></nav>
+      </header>
+      <div className="dossier-spread">
+        <aside className="dossier-identity" aria-label="选手档案">
+          <p>选手档案</p>
+          <AvatarUpload avatar={avatar} username={user.username} size={96} onUpdated={setAvatar} />
+          <h2>{user.username}</h2>
+          <dl><dt>选手编号</dt><dd>#{user.userId}</dd></dl>
+        </aside>
+        <div className="dossier-sections">
+          <GameProfileEditor gameNickname={user.gameNickname} gameId={user.gameId} />
+          <RolePreferenceEditor />
         </div>
-      </PageEntrance>
-
-      <PageEntrance stagger={0.3}>
-        <GameProfileEditor
-          gameNickname={user?.gameNickname}
-          gameId={user?.gameId}
-        />
-      </PageEntrance>
-
-      <PageEntrance stagger={0.45}>
-        <RolePreferenceEditor />
-      </PageEntrance>
+      </div>
     </div>
   );
 }

@@ -34,28 +34,13 @@ export default function OrbColorDemo() {
   const p = PALETTES[selected];
 
   return (
-    <div style={{
-      minHeight: "100vh", background: "#efeff2",
-      display: "flex", flexDirection: "column",
-      alignItems: "center", padding: "24px 16px",
-    }}>
-      <h1 style={{ fontSize: 20, fontWeight: 800, color: "#333", margin: "0 0 4px" }}>
-        #2 光球配色预览
-      </h1>
-      <p style={{ fontSize: 13, color: "#888", margin: "0 0 20px" }}>
-        点击切换配色，晃动鼠标看光球互动效果
-      </p>
+    <section className="diagnostic-sheet">
+      <h1>光球配色预览</h1>
 
       {/* 色板选择 */}
-      <div style={{ display: "flex", gap: 6, marginBottom: 24, flexWrap: "wrap", justifyContent: "center" }}>
+      <div className="diagnostic-options" aria-label="预览配色">
         {PALETTES.map((pal, i) => (
-          <button key={i} onClick={() => setSelected(i)} style={{
-            padding: "8px 14px", fontSize: 12, fontWeight: i === selected ? 800 : 500,
-            border: i === selected ? "2px solid #333" : "1px solid #ddd",
-            borderRadius: 12, cursor: "pointer",
-            background: i === selected ? "#fff" : "transparent",
-            color: "#333",
-          }}>
+          <button key={pal.name} onClick={() => setSelected(i)} aria-pressed={i === selected}>
             <span style={{ display: "flex", gap: 4, alignItems: "center" }}>
               {pal.colors.map(c => (
                 <span key={c} style={{
@@ -126,6 +111,6 @@ export default function OrbColorDemo() {
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

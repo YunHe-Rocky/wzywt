@@ -301,11 +301,13 @@ export function TacticBoard() {
   }
   function recordClear(resourceId: keyof TacticClearRecords) { setClearRecords((current) => ({ ...current, [resourceId]: clockSeconds })); }
 
-  if (loadError) return <main className="tactic-shell"><div className="feature-empty" role="alert"><p>{loadError}</p><button className="btn-subtle" onClick={() => void load()}>重试</button><Link href={`${routePrefix}/tournaments/${tournamentId}`}>返回赛事房间</Link></div></main>;
-  if (!data) return <main className="tactic-shell"><div className="feature-empty">正在验证战术室权限…</div></main>;
-  return <main className={`tactic-shell tactic-shell--${side}`}>
-    <header className="tactic-header"><div><nav className="feature-breadcrumb" aria-label="面包屑"><Link href={`${routePrefix}/tournaments/${tournamentId}`}>赛事房间</Link><span>/</span><span>{side === "red" ? "红方" : "蓝方"}战术室</span></nav><h1>{side === "red" ? "红方" : "蓝方"}战术推演</h1><p>一个比赛时钟同时驱动时间图层、兵线、野区和远古生物。</p></div><span className="feature-status">{data.access.sharedAnnotationsVisible ? "复盘只读" : "队内私密"}</span></header>
+  if (loadError) return <section className="tactic-shell"><div className="feature-empty" role="alert"><p>{loadError}</p><button className="btn-subtle" onClick={() => void load()}>重试</button><Link href={`${routePrefix}/tournaments/${tournamentId}`}>返回赛事房间</Link></div></section>;
+  if (!data) return <section className="tactic-shell"><div className="feature-empty">正在验证战术室权限…</div></section>;
+  return <section className={`tactic-shell tactic-shell--${side}`}>
+    <nav className="feature-breadcrumb" aria-label="面包屑"><Link href={`${routePrefix}/tournaments/${tournamentId}`}>赛事房间</Link><span aria-hidden="true">/</span><span>队内战术</span></nav>
+    <header className="tactic-header"><h1>{side === "red" ? "红方" : "蓝方"}战术推演</h1><span className="feature-status">{data.access.sharedAnnotationsVisible ? "复盘只读" : "队内私密"}</span></header>
     <div className="tactic-privacy-notice" data-open={data.access.sharedAnnotationsVisible} role="status"><strong>{data.access.sharedAnnotationsVisible ? "复盘已公开" : "独立标注中"}</strong><span>{data.access.sharedAnnotationsVisible ? "房主已正式提交比赛数据，现在可以查看队友标注；战术板已锁定为只读。" : "当前只显示你的路线与点位，房主也无法查看。房主正式提交比赛数据后，全队标注才会公开。"}</span></div>
+    <div className="tactic-workbench">
     <section className="tactic-clock-panel" aria-label="比赛时间轴">
       <div className="tactic-clock-control">
         <button className="tactic-play" aria-label={playing ? "暂停比赛时钟" : "播放比赛时钟"} onClick={() => setPlaying((value) => !value)}>{playing ? "暂停" : "播放"}</button>
@@ -363,5 +365,6 @@ export function TacticBoard() {
         <ConfirmDialog open={confirmation?.kind === "route"} title="删除本人路线？" description="当前图层中的本人路线会被删除，此操作无法撤销。" confirmLabel="删除路线" busy={busy} onClose={() => setConfirmation(null)} onConfirm={() => void removeOwnRoute()} />
         <ConfirmDialog open={confirmation?.kind === "marker"} title="删除本人点位？" description="这个点位或文字标记会被永久删除。" confirmLabel="删除点位" busy={busy} onClose={() => setConfirmation(null)} onConfirm={() => { if (confirmation?.kind === "marker") void removeMarker(confirmation.marker); }} />
     </section>
-  </main>;
+    </div>
+  </section>;
 }

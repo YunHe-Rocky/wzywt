@@ -139,8 +139,8 @@ export default function AdminSettingsPage() {
   }
 
   return (
-    <div className="px-6 py-8 max-w-2xl">
-      <h1 className="text-xl font-bold mb-6">系统设置</h1>
+    <div className="admin-page operations-settings">
+      <header className="admin-page-heading"><h1>系统设置</h1></header>
 
       {/* ── 爬取配置 ── */}
       <section className="mb-6">

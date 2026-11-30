@@ -1,6 +1,10 @@
 /* 演武 · shared visual language. Functional layouts remain in globals.css. */
 :root, [data-theme="yanwu"] {
   color-scheme: dark;
+  --font-display: Bahnschrift, "Arial Narrow", "Heiti SC", STHeiti, SimHei, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-body: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", Roboto, system-ui, sans-serif;
+  --font-data: Consolas, "SFMono-Regular", Menlo, "Liberation Mono", "Droid Sans Mono", ui-monospace, monospace, var(--font-body);
+  --type-page-title: clamp(1.875rem, 1.4rem + 1.4vw, 2.625rem);
   --bg-root: #080f17;
   --bg-nav: rgba(8, 15, 23, .94);
   --bg-card: #101b26;
@@ -34,14 +38,14 @@
   --glass-shadow: 0 8px 30px rgba(0, 0, 0, .15);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, .04);
   --mobile-glass-shadow: var(--glass-shadow);
-  --content-wide: 1280px;
-  --content-medium: 1100px;
-  --layout-block: 36px;
-  --layout-bottom-clearance: 36px;
-  --layout-gutter: clamp(20px, 4vw, 64px);
 }
 
 body { background: radial-gradient(ellipse at 80% 0%, #122331 0, transparent 46%), var(--bg-root); }
+:where(h1, h2, h3), .arena-brand-type, .arena-footer-brand, .auth-brand-link { font-family: var(--font-display); }
+.match-record-side > strong, .match-score-editor > strong, .tactic-clock-readout > strong, .admin-stat > strong {
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+}
 button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
 button, a { touch-action: manipulation; }
 button { cursor: pointer; }
@@ -85,7 +89,7 @@ select option { background: var(--bg-input); color: var(--text); }
 
 /* The desktop header and mobile dock share the same route destinations. */
 [data-theme="yanwu"] .header-bar { height: 80px; border-radius: 0; border-bottom: 1px solid var(--border-light); background: var(--bg-nav); backdrop-filter: blur(18px); box-shadow: none; }
-.header-inner-alt { max-width: calc(var(--content-wide) + 2 * var(--layout-gutter)); padding-inline: var(--layout-gutter); gap: 32px; }
+.header-inner-alt { gap: 32px; }
 .header-brand-link { gap: 12px; }
 .arena-brand-mark { display: grid; place-items: center; width: 40px; height: 44px; color: var(--gold); }
 .arena-brand-mark svg { width: 36px; height: 40px; }
@@ -138,11 +142,11 @@ select option { background: var(--bg-input); color: var(--text); }
 .arena-principles > div { display: flex; align-items: center; gap: 16px; padding: 2px 26px; border-right: 1px solid var(--border-light); }
 .arena-principles > div:first-child { padding-left: 12px; }
 .arena-principles > div:last-child { border: 0; }
-.arena-step-number { font: 12px monospace; color: #586d7c; }
+.arena-step-number { font: 12px var(--font-data); color: #586d7c; }
 .arena-principles > div > svg { width: 25px; height: 25px; color: var(--gold-dim); }
 .arena-principles strong { display: block; font-size: 13px; font-weight: 600; letter-spacing: .08em; }
 .arena-principles div div > span { display: block; margin-top: 5px; font-size: 12px; color: var(--text-muted); }
-.arena-section { margin-top: 36px; }
+.arena-section { margin-top: var(--space-section); }
 .arena-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .arena-section-heading .arena-eyebrow { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
 .arena-section-heading h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; font-size: 23px; line-height: 1.5; font-weight: 700; letter-spacing: .03em; }
@@ -157,7 +161,7 @@ select option { background: var(--bg-input); color: var(--text); }
 .arena-room-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 20px 0; }
 .arena-room-state { display: inline-flex; align-items: center; gap: 6px; color: var(--green); font-size: 12px; }
 .arena-room-state.is-closed { color: var(--gold-dim); }
-.arena-copy { display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px; min-height: 44px; font: 12px monospace; color: var(--text-muted); }
+.arena-copy { display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px; min-height: 44px; font: 12px var(--font-data); color: var(--text-muted); }
 .arena-copy:hover { color: var(--gold); }
 .arena-room-link { display: block; padding: 3px 20px 17px; color: var(--text); text-decoration: none; }
 .arena-room-link h3 { font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }
@@ -187,7 +191,7 @@ select option { background: var(--bg-input); color: var(--text); }
 .arena-catalog-card { position: relative; isolation: isolate; overflow: hidden; min-height: 250px; border: 1px solid var(--border); border-radius: 8px; padding: 22px; text-decoration: none; background: radial-gradient(ellipse at 80% 10%, #25413f, transparent 65%), #101c26; transition: border-color .2s; }
 .arena-catalog-equipment { background: radial-gradient(ellipse at 80% 10%, #3a3330, transparent 65%), #151b23; }
 .arena-catalog-card:hover { border-color: var(--gold-dim); }
-.arena-catalog-index { position: relative; color: var(--text-muted); font: 12px monospace; letter-spacing: .15em; }
+.arena-catalog-index { position: relative; color: var(--text-muted); font: 12px var(--font-data); letter-spacing: .15em; }
 .arena-catalog-art { position: absolute; top: 10px; right: 16px; height: 145px; width: 145px; display: grid; place-items: center; color: #97c3ac; opacity: .5; transform: rotate(-12deg); transition: transform .3s; }
 .arena-catalog-art::before, .arena-catalog-art::after { content: ""; position: absolute; inset: 0; border: 1px solid currentColor; border-radius: 50%; opacity: .25; }
 .arena-catalog-art::after { inset: 14px; border-radius: 8px; transform: rotate(45deg); }
@@ -233,7 +237,7 @@ select option { background: var(--bg-input); color: var(--text); }
 .arena-profile-summary p { margin-top: 8px; color: var(--text-muted); font-size: 13px; line-height: 1.8; }
 
 .arena-page-heading { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 8px 0 30px; margin-bottom: 28px; border-bottom: 1px solid var(--border); }
-.arena-page-heading h1 { margin: 12px 0 10px; font-size: clamp(30px, 3vw, 42px); font-weight: 750; letter-spacing: .08em; line-height: 1.4; }
+.arena-page-heading h1 { margin: 12px 0 10px; font-size: var(--type-page-title); font-weight: 750; letter-spacing: .08em; line-height: 1.4; }
 .arena-page-heading p { color: var(--text-muted); font-size: 13px; line-height: 1.8; }
 .arena-heading-seal { margin-right: 28px; display: grid; place-items: center; width: 82px; height: 82px; transform: rotate(45deg); border: 1px solid var(--border-gold); background: radial-gradient(circle, var(--gold-alpha-08), transparent); border-radius: 12px; color: var(--gold-dim); }
 .arena-heading-seal svg { width: 38px; height: 38px; transform: rotate(-45deg); stroke-width: 1; }
@@ -290,8 +294,6 @@ select option { background: var(--bg-input); color: var(--text); }
   .arena-room-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (max-width: 900px) {
-  :root { --layout-bottom-clearance: calc(104px + env(safe-area-inset-bottom)); --layout-gutter: 24px; }
-  [data-theme="yanwu"] { --layout-bottom-clearance: calc(104px + env(safe-area-inset-bottom)); --layout-gutter: 24px; }
   [data-theme="yanwu"] .header-bar { height: 66px; }
   .header-primary-nav { display: none; }
   .arena-brand-type strong { font-size: 16px; }
@@ -315,7 +317,6 @@ select option { background: var(--bg-input); color: var(--text); }
   .arena-equipment-grid { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-width: 640px) {
-  :root, [data-theme="yanwu"] { --layout-gutter: 18px; --layout-block: 24px; }
   [data-theme="yanwu"] .header-bar { height: 64px; }
   .header-inner-alt { gap: 8px; }
   .header-brand-link { gap: 6px; }
@@ -326,8 +327,6 @@ select option { background: var(--bg-input); color: var(--text); }
   .header-login-link { min-width: 76px; padding-inline: 10px; font-size: 12px; gap: 5px; }
   .header-login-link svg { width: 15px; }
   .arena-home { padding-top: 16px; }
-  .main-content { padding-inline: max(var(--layout-gutter), env(safe-area-inset-left)) max(var(--layout-gutter), env(safe-area-inset-right)); }
-  .main-content--fullscreen { padding: 0; }
   .arena-profile-summary { padding: 20px; gap: 20px; }
   .arena-profile-summary h2 { font-size: 20px; }
 
@@ -353,7 +352,6 @@ select option { background: var(--bg-input); color: var(--text); }
   .arena-principles > div > svg { width: 21px; height: 21px; }
   .arena-principles strong { font-size: 12px; letter-spacing: 0; }
   .arena-principles div div > span { display: none; }
-  .arena-section { margin-top: 28px; }
   .arena-section-heading { gap: 8px; margin-bottom: 14px; }
   .arena-section-heading h2 { font-size: 19px; gap: 8px; }
   .arena-section-heading .arena-eyebrow { font-size: 12px; letter-spacing: .14em; }
@@ -389,7 +387,6 @@ select option { background: var(--bg-input); color: var(--text); }
   .arena-footer { flex-direction: column; align-items: flex-start; gap: 8px; padding-top: 22px; font-size: 12px; }
   .arena-footer-links { gap: 20px; }
   .arena-page-heading { gap: 10px; padding-bottom: 23px; margin-bottom: 22px; }
-  .arena-page-heading h1 { font-size: 30px; }
   .arena-page-heading p { font-size: 12px; }
   .arena-heading-seal { width: 54px; height: 54px; margin-right: 10px; flex-shrink: 0; }
   .arena-heading-seal svg { width: 27px; height: 27px; }

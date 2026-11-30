@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { auditWidths, assertViewportBounds } from './viewport-bounds.mjs';
+import { auditWidths, assertViewportBounds } from '../support/viewport-bounds.mjs';
 
 // Only HTTP is faked: the actual page, SVG, controls and React state run in Chromium.
 // All /api requests are intercepted; this test never contacts a database.

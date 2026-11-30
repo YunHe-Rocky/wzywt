@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
 const baseUrl = process.env.E2E_BASE_URL || "http://localhost:8001";
-const browserPath = process.env.E2E_BROWSER_PATH || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+const browserPath = process.env.E2E_BROWSER_PATH;
 const now = new Date().toISOString();
 const confirmationPayloads = [];
 const correctionPayloads = [];
@@ -55,6 +55,10 @@ const staleRecognitionPlayers = players.map((player) => ({
 }));
 let matchStatus = "CONFIRMED";
 let matchFetchCount = 0;
+let recordRevision = 1;
+let recordUpdatedAt = now;
+let winnerSide = null;
+let submitted;
 
 function matchFixture() {
   return {
@@ -64,18 +68,21 @@ function matchFixture() {
       tournamentName: "参团率回归赛事",
       playedAt: now,
       status: matchStatus,
-      winnerSide: "red",
+      winnerSide,
       redTotalKills: 15,
       blueTotalKills: 40,
       consistencyStatus: "PASS",
       consistencyDetails: {},
       evidenceRevision: 1,
-      recordRevision: 1,
-      updatedAt: now,
+      recordRevision,
+      updatedAt: recordUpdatedAt,
       players,
-      screenshots: [],
+      screenshots: ["DATA", "OUTPUT", "SURVIVAL", "DEVELOPMENT", "KDA", "TEAM"].map((type, i) => ({
+        id: i + 1, type, originalFilename: type + ".png", size: 1024, recognitionStatus: "COMPLETED",
+      })),
       recognition: {
         status: "COMPLETED",
+        evidenceRevision: 1,
         normalizedResult: { version: 2, players: staleRecognitionPlayers },
         warnings: [],
         errorCode: null,
@@ -128,8 +135,23 @@ try {
     }
     if (pathname === "/api/heroes/watch" && request.method() === "POST") return fulfillJson(route, { queued: true }, 202);
     if (pathname === "/api/tournaments/1/matches/1/confirmation" && request.method() === "PUT") {
-      confirmationPayloads.push(request.postDataJSON());
+      const confirmation = request.postDataJSON();
+      confirmationPayloads.push(confirmation);
+      recordRevision++;
+      recordUpdatedAt = new Date().toISOString();
+      for (const saved of confirmation.players) {
+        Object.assign(players.find(player => player.id === saved.id), saved, {
+          updatedAt: recordUpdatedAt, stats: { ...saved.stats, updatedAt: recordUpdatedAt },
+        });
+      }
       return fulfillJson(route, { ok: true, status: "CONFIRMED" });
+    }
+    if (pathname === "/api/tournaments/1/matches/1/submit" && request.method() === "POST") {
+      submitted = request.postDataJSON();
+      if (submitted.expectedMatchRevision !== recordRevision) return fulfillJson(route, { error: "复核版本过期" }, 409);
+      matchStatus = "SUBMITTED";
+      winnerSide = submitted.winnerSide;
+      return fulfillJson(route, { ok: true, status: matchStatus });
     }
     if (pathname === "/api/admin/matches/1/corrections" && request.method() === "PATCH") {
       correctionPayloads.push(request.postDataJSON());
@@ -146,6 +168,18 @@ try {
   await waitReady(page);
 
   const participationRateInput = page.getByLabel("红方 1参团率（%）");
+  const lock = page.getByRole("button", { name: "正式提交并锁定" });
+  const winner = page.getByLabel("胜方");
+  await winner.selectOption("blue");
+  assert.equal(await lock.isEnabled(), true, "selecting only the winner needs no player reconfirmation");
+  const rating = page.getByLabel("红方 1评分");
+  assert.equal(await rating.inputValue(), "12");
+  await rating.click();
+  await rating.press("ControlOrMeta+A");
+  await rating.pressSequentially("13.5");
+  assert.equal(await rating.inputValue(), "13.5");
+  await page.getByText("选手数据已修改，请保存复核结果后再正式提交。").waitFor();
+  assert.equal(await lock.isDisabled(), true, "a score change must block locking the previous review");
   assert.equal(await participationRateInput.inputValue(), "65", "database 0.65 must display as 65%, even when stale OCR says 55%");
   const matchFetchesBeforeEdit = matchFetchCount;
   await participationRateInput.click();
@@ -155,15 +189,25 @@ try {
   await page.waitForTimeout(700);
   assert.equal(matchFetchCount, matchFetchesBeforeEdit, "editing the percentage must not trigger a server reload");
   assert.equal(await participationRateInput.inputValue(), "63", "the edited percentage must remain visible after the draft-save cycle");
+  await page.reload();
+  await page.getByText("选手数据已修改，请保存复核结果后再正式提交。").waitFor();
+  assert.equal(await lock.isDisabled(), true, "restoring a draft with player edits must still block submission");
+  assert.equal(await rating.inputValue(), "13.5");
+  assert.equal(await winner.inputValue(), "blue");
   const confirmationResponse = page.waitForResponse((response) => response.url().endsWith("/confirmation") && response.request().method() === "PUT");
   await page.getByRole("button", { name: "保存复核结果" }).click();
   assert.equal((await confirmationResponse).status(), 200);
   assert.equal(confirmationPayloads.at(-1)?.players?.[0]?.stats?.participationRate, 0.63, "63% must submit as canonical 0.63");
-
-  matchStatus = "SUBMITTED";
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await waitReady(page);
-  assert.equal((await page.locator('td[data-label="参团率（%）"]').first().innerText()).trim(), "65%", "submitted records must render the percent sign");
+  await page.getByText("选手数据已修改，请保存复核结果后再正式提交。").waitFor({ state: "hidden" });
+  assert.equal(await lock.isEnabled(), true);
+  assert.equal(await winner.inputValue(), "blue", "saving the review preserves the chosen winner");
+  await lock.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "确认提交并锁定" }).click();
+  await page.getByText("已正式提交", { exact: true }).waitFor();
+  assert.equal(submitted?.expectedMatchRevision, 2);
+  assert.equal(submitted?.winnerSide, "blue");
+  assert.equal((await page.locator('td[data-label="评分"]').first().innerText()).trim(), "13.5", "the archive must show the newly reviewed score");
+  assert.equal((await page.locator('td[data-label="参团率（%）"]').first().innerText()).trim(), "63%", "submitted records must render the saved percentage");
 
   const correctionSection = page.locator("section.match-sheet").filter({ hasText: "超管纠错" });
   await correctionSection.locator("select").nth(0).selectOption("1");

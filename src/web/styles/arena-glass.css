@@ -72,7 +72,6 @@ input:focus, select:focus, textarea:focus { background: rgba(19,35,51,.88); box-
 .arena-principles > div > svg { color: #adcbce; }
 .arena-principles strong { font-weight: 500; letter-spacing: .03em; }
 .arena-step-number { color: #849bab; }
-.arena-section { margin-top: 44px; }
 .arena-section-heading h2 { font-weight: 600; }
 .arena-room, .arena-empty, .arena-empty-room, .arena-filter-panel, .arena-profile-summary { border-radius: 20px; background: linear-gradient(125deg,#bbdce00a,#aec4d403),var(--bg-card); box-shadow: var(--glass-shadow); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
 .arena-room:hover { background: linear-gradient(125deg,#bbdce014,#aec4d406),var(--bg-card); }
@@ -144,7 +143,6 @@ input:focus, select:focus, textarea:focus { background: rgba(19,35,51,.88); box-
   .arena-hero-bottom > span:last-child { display: none; }
   .arena-principles { padding: 18px 4px; border-radius: 18px; gap: 2px; }
   .arena-principles > div, .arena-principles > div:first-child { padding-inline: 3px; }
-  .arena-section { margin-top: 32px; }
   .arena-section-heading h2 { font-size: 20px; }
   .arena-empty-room { padding: 23px; gap: 16px; }
   .arena-empty-emblem { border-radius: 16px; }

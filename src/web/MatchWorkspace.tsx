@@ -13,7 +13,7 @@ import {
   submitMatchRecord,
   uploadScreenshot,
 } from "@/features/matches/client/api";
-import { MATCH_ROLE_TYPES, MATCH_SCREENSHOT_TYPES, normalizeLegacyParticipationRateGroup, normalizeRecognitionParticipationRate, participationRateFromPercentage, participationRateToPercentage, STAT_FIELDS_BY_SCREENSHOT, type MatchScreenshotType, type MatchStatField, type NormalizedRecognitionPlayer } from "@/features/matches/model";
+import { MATCH_ROLE_TYPES, MATCH_SCREENSHOT_TYPES, matchConfirmationBlocker, normalizeLegacyParticipationRateGroup, normalizeRecognitionParticipationRate, participationRateFromPercentage, participationRateToPercentage, STAT_FIELDS_BY_SCREENSHOT, type MatchScreenshotType, type MatchStatField, type NormalizedRecognitionPlayer } from "@/features/matches/model";
 import { recognitionFailureMessage } from "@/features/matches/recognition-errors";
 import { useToast } from "@/web/components/ui/Toast";
 import { ConfirmDialog } from "@/web/components/ui/ConfirmDialog";
@@ -56,7 +56,7 @@ interface DetailData {
     evidenceRevision: number; recordRevision: number; updatedAt: string;
     players: Array<EditablePlayer & { stats: (Record<MatchStatField, number> & { updatedAt: string }) | null }>;
     screenshots: Array<{ id: number; type: MatchScreenshotType; originalFilename: string; size: number; recognitionStatus: string }>;
-    recognition: { status: string; normalizedResult: unknown; warnings: unknown; errorCode: string | null; attemptCount: number; availableAt: string; heartbeatAt: string | null } | null;
+    recognition: { status: string; evidenceRevision: number; normalizedResult: unknown; warnings: unknown; errorCode: string | null; attemptCount: number; availableAt: string; heartbeatAt: string | null } | null;
     disputes: Array<{ id: number; status: string; field: string | null; message: string; createdAt: string }>;
   };
   access: { canManage: boolean; isSuperAdmin: boolean; currentUserId: number; ownSide?: "red" | "blue" | null };
@@ -91,6 +91,16 @@ function normalizeEditablePlayerParticipationRates(players: EditablePlayer[]): E
     ...player,
     stats: { ...player.stats, participationRate: rates[index] },
   }));
+}
+function reviewValues(player: EditablePlayer, numericValue: (value: number | string) => number | string) {
+  return {
+    id: player.id, memberId: player.memberId, isGuest: player.isGuest, gameNickname: player.gameNickname,
+    heroId: player.heroId, heroName: player.heroName || null, roleType: player.roleType, score: numericValue(player.score),
+    stats: Object.fromEntries(ALL_STATS.map((field) => [field, numericValue(player.stats[field])])),
+  };
+}
+function reviewSnapshot(players: EditablePlayer[]): string {
+  return JSON.stringify(players.map((player) => reviewValues(player, String)));
 }
 function statValueForInput(field: MatchStatField, value: number | string): number | string {
   if (field !== "participationRate" || value === "") return value;
@@ -155,6 +165,7 @@ export function MatchWorkspace() {
   const [detail, setDetail] = useState<DetailData | null>(null);
   const [loadError, setLoadError] = useState("");
   const [players, setPlayers] = useState<EditablePlayer[]>([]);
+  const [savedReview, setSavedReview] = useState("");
   const [activeType, setActiveType] = useState<MatchScreenshotType>("DATA");
   const [busy, setBusy] = useState<string | null>(null);
   const [winnerSide, setWinnerSide] = useState<"red" | "blue">("red");
@@ -171,7 +182,7 @@ export function MatchWorkspace() {
   const winnerSideRef = useRef<"red" | "blue">("red");
   const { success, error } = useToast();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (winnerAfterConfirmation?: "red" | "blue") => {
     setLoadError("");
     try {
       const result = await getMatch<DetailData>(tournamentId, matchId);
@@ -185,6 +196,7 @@ export function MatchWorkspace() {
         statsUpdatedAt: player.stats?.updatedAt || null,
         stats: { ...emptyStats(), ...(player.stats || {}) },
       })), result.data.match.recognition?.normalizedResult, persistedPlayerIds);
+      setSavedReview(reviewSnapshot(loadedPlayers));
       const identity: MatchDraftIdentity = {
         userId: result.data.access.currentUserId,
         matchId,
@@ -222,6 +234,10 @@ export function MatchWorkspace() {
           setWinnerSide(result.data.match.winnerSide || "red");
         }
         draftVersionRef.current = draftVersion;
+        if (winnerAfterConfirmation && winnerAfterConfirmation !== (result.data.match.winnerSide || "red")) {
+          setWinnerSide(winnerAfterConfirmation);
+          dirtyRef.current = true;
+        }
       }
     } catch (cause) {
       setDetail(null); setPlayers([]); setLoadError(cause instanceof Error ? cause.message : "比赛档案加载失败，请检查网络后重试");
@@ -238,6 +254,11 @@ export function MatchWorkspace() {
   const screenshotByType = useMemo(() => new Map(detail?.match.screenshots.map((item) => [item.type, item]) || []), [detail]);
   const recognizedPlayers = useMemo(() => recognitionPlayers(detail?.match.recognition?.normalizedResult), [detail]);
   const canEdit = Boolean(detail?.access.canManage && detail.match.status !== "SUBMITTED");
+  const confirmationBlocker = detail && canEdit ? matchConfirmationBlocker(detail.match) : null;
+  const canEditEvidence = canEdit && detail?.match.status !== "CONFIRMED";
+  const hasUnconfirmedEdits = detail?.match.status === "CONFIRMED" && reviewSnapshot(players) !== savedReview;
+  const canSubmit = canEdit && detail?.match.status === "CONFIRMED" && !confirmationBlocker && !hasUnconfirmedEdits;
+  const savingRecord = busy === "confirm" || busy === "submit";
   playersRef.current = players;
   winnerSideRef.current = winnerSide;
 
@@ -361,17 +382,13 @@ export function MatchWorkspace() {
     try {
       const result = await confirmMatch(tournamentId, matchId, {
         expectedMatchUpdatedAt: detail.match.updatedAt,
-        players: players.map((player) => ({
-          id: player.id, memberId: player.memberId, isGuest: player.isGuest, gameNickname: player.gameNickname.trim(),
-          heroId: player.heroId, heroName: player.heroName.trim() || null, roleType: player.roleType, score: Number(player.score),
-          stats: Object.fromEntries(ALL_STATS.map((field) => [field, Number(player.stats[field])])),
-        })),
+        players: players.map((player) => reviewValues(player, Number)),
       });
       if (!result.ok) return error(apiMessage(result.data, "人工确认失败，请检查数据后重试"));
       clearCurrentDraft();
       setDraftStatus("本地草稿已同步到服务器");
       success("十名选手与全部数据已确认");
-      await load();
+      await load(winnerSide);
     } catch (cause) {
       error(cause instanceof Error ? cause.message : "人工确认失败，请检查网络后重试");
     } finally {
@@ -380,11 +397,12 @@ export function MatchWorkspace() {
   }
 
   async function submit() {
+    if (!detail || !canSubmit) return;
     const redTotalKills = players.filter((player) => player.side === "red").reduce((sum, player) => sum + Number(player.stats.kills), 0);
     const blueTotalKills = players.filter((player) => player.side === "blue").reduce((sum, player) => sum + Number(player.stats.kills), 0);
     setBusy("submit");
     try {
-      const result = await submitMatchRecord(tournamentId, matchId, { winnerSide, redTotalKills, blueTotalKills });
+      const result = await submitMatchRecord(tournamentId, matchId, { winnerSide, redTotalKills, blueTotalKills, expectedMatchRevision: detail.match.recordRevision });
       if (!result.ok) return error(apiMessage(result.data, "正式提交失败，请核对赛果后重试"));
       setSubmitConfirmationOpen(false);
       clearCurrentDraft();
@@ -438,7 +456,7 @@ export function MatchWorkspace() {
     }
   }
 
-  if (!detail) return <main className="page-shell page-shell--wide"><div className="feature-empty" role={loadError ? "alert" : "status"}>{loadError || "正在读取比赛档案…"}{loadError && <div className="feature-row-actions"><Link className="btn-subtle" href={`${routePrefix}/tournaments/${tournamentId}`}>返回房间</Link><button className="btn-subtle" onClick={() => void load()}>重试</button></div>}</div></main>;
+  if (!detail) return <section className="page-shell page-shell--wide"><div className="feature-empty" role={loadError ? "alert" : "status"}>{loadError || "正在读取比赛档案…"}{loadError && <div className="feature-row-actions"><Link className="btn-subtle" href={`${routePrefix}/tournaments/${tournamentId}`}>返回房间</Link><button className="btn-subtle" onClick={() => void load()}>重试</button></div>}</div></section>;
   const activeStatFields = STAT_FIELDS_BY_SCREENSHOT[activeType];
   const tableColumnCount = 6 + activeStatFields.length;
   const redPlayers = players.filter((player) => player.side === "red");
@@ -450,16 +468,17 @@ export function MatchWorkspace() {
   const playedAt = new Date(detail.match.playedAt).toLocaleString("zh-CN");
 
   return (
-    <main className="page-shell page-shell--wide match-workspace">
+    <article className="page-shell page-shell--wide match-workspace">
       <nav className="feature-breadcrumb" aria-label="面包屑"><Link href={`${routePrefix}/tournaments/${tournamentId}`}>{detail.match.tournamentName}</Link><span aria-hidden="true">/</span><span>比赛档案</span></nav>
 
       <header className="match-record-header">
         <div className="match-record-title">
-          <span className="match-record-label">赛事正式记录</span>
-          <div><h1>比赛档案</h1><strong>#{String(matchId).padStart(3, "0")}</strong><span className="badge badge-gold" style={{ fontSize: 11 }}>BETA 测试</span></div>
-          <p>{detail.match.tournamentName} · {playedAt}</p>
+          <div className="match-record-folio"><h1>比赛档案</h1><strong>#{String(matchId).padStart(3, "0")}</strong><span className="badge badge-gold">BETA 测试</span></div>
+          <p className="match-record-event">{detail.match.tournamentName}</p>
+          <time dateTime={detail.match.playedAt}>{playedAt}</time>
         </div>
         <div className="match-record-summary">
+          {detail.match.status === "SUBMITTED" && detail.match.winnerSide && <div className="match-record-victor">{detail.match.winnerSide === "red" ? "红方胜" : "蓝方胜"}</div>}
           <div className="match-record-score" aria-label={`当前比分，红方 ${redTotalKills}，蓝方 ${blueTotalKills}`}>
             <span className="match-record-side match-record-side--red"><small>红方</small><strong>{redTotalKills}</strong></span>
             <b aria-hidden="true">:</b>
@@ -474,8 +493,12 @@ export function MatchWorkspace() {
 
       <section className="match-sheet" aria-labelledby="confirm-title">
         <div className="match-section-heading">
-          <div className="match-section-copy"><span className="match-section-index">01</span><div><span className="match-section-label">比赛数据</span><h2 id="confirm-title">{detail.access.canManage ? "十人数据复核" : "本队比赛数据"}</h2><p>{detail.access.canManage ? "识别结果仅作录入辅助，成员身份与比赛数据仍需人工确认。" : "仅展示自己所在队伍已正式提交的比赛记录。"}</p></div></div>
-          {canEdit && <button className="btn-primary feature-action" disabled={Boolean(busy)} onClick={confirm}>{busy === "confirm" ? "保存中…" : "保存复核结果"}</button>}
+          <div className="match-section-copy"><div>
+            <h2 id="confirm-title">{canEdit ? "十人数据复核" : detail.access.canManage ? "双方比赛数据" : "本队比赛数据"}</h2>
+            <p id="confirm-guidance">{confirmationBlocker ?? (canEdit ? "核对识别结果中的成员身份与比赛数据，再保存复核结果。"
+              : detail.access.canManage ? "档案已锁定，可按类别查看双方选手记录。" : "仅展示自己所在队伍已正式提交的比赛记录。")}</p>
+          </div></div>
+          {canEdit && <button className="btn-primary feature-action" disabled={Boolean(busy || confirmationBlocker)} aria-describedby="confirm-guidance" onClick={confirm}>{busy === "confirm" ? "保存中…" : "保存复核结果"}</button>}
         </div>
         <div className="data-tabs" role="tablist" aria-label="数据分类">{MATCH_SCREENSHOT_TYPES.map((type) => <button id={`match-data-tab-${type}`} key={type} role="tab" tabIndex={activeType === type ? 0 : -1} aria-selected={activeType === type} aria-controls="match-data-panel" onKeyDown={(event) => moveDataTab(event, type)} onClick={() => setActiveType(type)}>{SCREEN_LABELS[type]}</button>)}</div>
         <p className="match-result-table-hint" id="match-result-table-hint">{detail.access.canManage ? "桌面端按双方对照；" : "当前为本队数据；"}窄屏会自动排成逐选手记录，无需横向滑动。</p>
@@ -496,12 +519,12 @@ export function MatchWorkspace() {
                   const reviewReasons = manualReviewReasons(recognizedPlayers.find((item) => item.side === player.side && item.slot === player.slot));
                   return <tr key={player.id}>
                     <th className="match-result-sticky" scope="row"><span className="player-slot">{side === "red" ? "红" : "蓝"} {player.slot}</span>{reviewReasons.length > 0 && <small title={reviewReasons.join("；")}>需人工复核</small>}</th>
-                    <td className="match-result-member" data-label="成员身份">{canEdit ? <select aria-label={`${playerLabel}成员身份`} value={player.memberId ?? "guest"} onChange={(event) => { const guest = event.target.value === "guest"; updatePlayer(player.id, { memberId: guest ? null : Number(event.target.value), isGuest: guest }); }}><option value="guest">补位 / 游客</option>{detail.eligibleMembers.map((item) => <option value={item.id} key={item.id}>{item.gameNickname || item.username}</option>)}</select> : <span>{player.isGuest ? "补位 / 游客" : member ? member.gameNickname || member.username : "正式成员"}</span>}</td>
-                    <td data-label="游戏昵称">{canEdit ? <input aria-label={`${playerLabel}游戏昵称`} value={player.gameNickname} maxLength={32} onChange={(event) => updatePlayer(player.id, { gameNickname: event.target.value })} /> : <strong title={player.gameNickname}>{player.gameNickname || "未命名"}</strong>}</td>
-                    <td data-label="英雄">{canEdit ? <input aria-label={`${playerLabel}英雄`} value={player.heroName} maxLength={64} onChange={(event) => updatePlayer(player.id, { heroId: null, heroName: event.target.value })} /> : <span title={player.heroName}>{player.heroName || "—"}</span>}</td>
-                    <td data-label="实际分路">{canEdit ? <select aria-label={`${playerLabel}实际分路`} value={player.roleType} onChange={(event) => updatePlayer(player.id, { roleType: event.target.value })}>{MATCH_ROLE_TYPES.map((role) => <option value={role} key={role}>{ROLE_LABELS[role]}</option>)}</select> : <span>{ROLE_LABELS[player.roleType] || player.roleType}</span>}</td>
-                    <td className="match-result-number" data-label="评分">{canEdit ? <input aria-label={`${playerLabel}评分`} type="number" min="0" max="100" step="0.1" value={player.score} onChange={(event) => updatePlayer(player.id, { score: event.target.value })} /> : player.score}</td>
-                    {activeStatFields.map((field) => <td className="match-result-number" data-label={STAT_LABELS[field]} key={field}>{canEdit ? <input aria-label={`${playerLabel}${STAT_LABELS[field]}`} type="number" min="0" max={field === "participationRate" ? "100" : undefined} step={field.includes("Rate") ? "0.01" : "1"} value={statValueForInput(field, player.stats[field])} onChange={(event) => updateStat(player.id, field, statValueFromInput(field, event.target.value))} /> : statValueForDisplay(field, player.stats[field])}</td>)}
+                    <td className="match-result-member" data-label="成员身份">{canEdit ? <select disabled={savingRecord} aria-label={`${playerLabel}成员身份`} value={player.memberId ?? "guest"} onChange={(event) => { const guest = event.target.value === "guest"; updatePlayer(player.id, { memberId: guest ? null : Number(event.target.value), isGuest: guest }); }}><option value="guest">补位 / 游客</option>{detail.eligibleMembers.map((item) => <option value={item.id} key={item.id}>{item.gameNickname || item.username}</option>)}</select> : <span>{player.isGuest ? "补位 / 游客" : member ? member.gameNickname || member.username : "正式成员"}</span>}</td>
+                    <td data-label="游戏昵称">{canEdit ? <input disabled={savingRecord} aria-label={`${playerLabel}游戏昵称`} value={player.gameNickname} maxLength={32} onChange={(event) => updatePlayer(player.id, { gameNickname: event.target.value })} /> : <strong title={player.gameNickname}>{player.gameNickname || "未命名"}</strong>}</td>
+                    <td data-label="英雄">{canEdit ? <input disabled={savingRecord} aria-label={`${playerLabel}英雄`} value={player.heroName} maxLength={64} onChange={(event) => updatePlayer(player.id, { heroId: null, heroName: event.target.value })} /> : <span title={player.heroName}>{player.heroName || "—"}</span>}</td>
+                    <td data-label="实际分路">{canEdit ? <select disabled={savingRecord} aria-label={`${playerLabel}实际分路`} value={player.roleType} onChange={(event) => updatePlayer(player.id, { roleType: event.target.value })}>{MATCH_ROLE_TYPES.map((role) => <option value={role} key={role}>{ROLE_LABELS[role]}</option>)}</select> : <span>{ROLE_LABELS[player.roleType] || player.roleType}</span>}</td>
+                    <td className="match-result-number" data-label="评分">{canEdit ? <input disabled={savingRecord} aria-label={`${playerLabel}评分`} type="number" min="0" max="100" step="0.1" value={player.score} onChange={(event) => updatePlayer(player.id, { score: event.target.value })} /> : player.score}</td>
+                    {activeStatFields.map((field) => <td className="match-result-number" data-label={STAT_LABELS[field]} key={field}>{canEdit ? <input disabled={savingRecord} aria-label={`${playerLabel}${STAT_LABELS[field]}`} type="number" min="0" max={field === "participationRate" ? "100" : undefined} step={field.includes("Rate") ? "0.01" : "1"} value={statValueForInput(field, player.stats[field])} onChange={(event) => updateStat(player.id, field, statValueFromInput(field, event.target.value))} /> : statValueForDisplay(field, player.stats[field])}</td>)}
                   </tr>;
                 })}
               </tbody>;
@@ -516,7 +539,7 @@ export function MatchWorkspace() {
           <span className="match-evidence-toggle" aria-hidden="true">查看</span>
         </summary>
         <div className="match-evidence-content">
-          <div className="match-section-heading"><div className="match-section-copy"><span className="match-section-index">02</span><div><span className="match-section-label">原始凭据</span><h2>截图与识别</h2><p>用于录入、复核和争议追溯，不代替人工确认。</p><p role="status" aria-live="polite">{localizedStatus(RECOGNITION_LABELS, detail.match.recognition?.status, "未识别")}{detail.match.recognition?.attemptCount ? " · 第 " + detail.match.recognition.attemptCount + " 次执行" : ""}</p></div></div><div className="feature-row-actions"><button className="btn-primary feature-action" disabled={!canEdit || Boolean(busy) || recognitionActive || detail.match.screenshots.length !== 6} onClick={recognize}>{busy === "recognize" ? "入队中…" : recognitionActive ? "识别任务处理中" : "开始识别"}</button>{recognitionActive && <button className="btn-subtle" disabled={Boolean(busy)} onClick={cancelRecognitionJob}>{busy === "cancel-recognition" ? "取消中…" : "取消识别"}</button>}</div></div>
+          <div className="match-section-heading"><div className="match-section-copy"><div><span className="match-section-label">原始凭据</span><h2>截图与识别</h2><p>用于录入、复核和争议追溯，不代替人工确认。</p><p role="status" aria-live="polite">{localizedStatus(RECOGNITION_LABELS, detail.match.recognition?.status, "未识别")}{detail.match.recognition?.attemptCount ? " · 第 " + detail.match.recognition.attemptCount + " 次执行" : ""}</p></div></div><div className="feature-row-actions"><button className="btn-primary feature-action" disabled={!canEditEvidence || Boolean(busy) || recognitionActive || detail.match.screenshots.length !== 6} onClick={recognize}>{busy === "recognize" ? "入队中…" : recognitionActive ? "识别任务处理中" : "开始识别"}</button>{recognitionActive && <button className="btn-subtle" disabled={Boolean(busy)} onClick={cancelRecognitionJob}>{busy === "cancel-recognition" ? "取消中…" : "取消识别"}</button>}</div></div>
           {detail.match.recognition?.errorCode && <p className="feature-note" role="alert">{recognitionFailureMessage(detail.match.recognition.errorCode)}</p>}
           <div className="screenshot-grid">
             {MATCH_SCREENSHOT_TYPES.map((type) => {
@@ -527,7 +550,7 @@ export function MatchWorkspace() {
                 <p role="status">{shot ? localizedStatus(RECOGNITION_LABELS, shot.recognitionStatus, "等待识别") : "尚无文件"}</p>
                 {uploadErrors[type] && <p className="feature-note" role="alert">{uploadErrors[type]}。请重新选择该类截图重试。</p>}
                 <div className="feature-row-actions">
-                  {canEdit && <label className="btn-subtle file-button">{busy === `upload-${type}` ? "上传中…" : shot ? "替换" : "上传"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={Boolean(busy)} onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(type, file); event.currentTarget.value = ""; }} /></label>}
+                  {canEditEvidence && <label className="btn-subtle file-button">{busy === `upload-${type}` ? "上传中…" : shot ? "替换" : "上传"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={Boolean(busy)} onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(type, file); event.currentTarget.value = ""; }} /></label>}
                   {shot && detail.access.isSuperAdmin && <a className="btn-subtle" href={`/api/tournaments/${tournamentId}/matches/${matchId}/screenshots/${type}`} target="_blank" rel="noreferrer">查看原图</a>}
                 </div>
               </article>;
@@ -537,8 +560,9 @@ export function MatchWorkspace() {
       </details>}
 
       {detail.access.canManage && <section className="match-sheet match-finalize" aria-labelledby="submit-title">
-        <div className="match-section-copy"><span className="match-section-index">03</span><div><span className="match-section-label">赛果确认</span><h2 id="submit-title">正式提交</h2><p>提交后锁定比分、十人数据与战术标注。</p></div></div>
-        <div className="match-score-editor"><label>胜方<select disabled={!canEdit} value={winnerSide} onChange={(event) => { markDraftDirty(); setWinnerSide(event.target.value as "red" | "blue"); }}><option value="red">红方</option><option value="blue">蓝方</option></select></label><strong><span>红</span>{redTotalKills}<b>:</b>{blueTotalKills}<span>蓝</span></strong>{canEdit && <button className="btn-primary" disabled={Boolean(busy) || detail.match.status !== "CONFIRMED"} onClick={() => setSubmitConfirmationOpen(true)}>正式提交并锁定</button>}</div>
+        <div className="match-section-copy"><div><span className="match-section-label">赛果确认</span><h2 id="submit-title">正式提交</h2><p>提交后锁定比分、十人数据与战术标注。</p></div></div>
+        <div className="match-score-editor"><label>胜方<select disabled={!canEdit || savingRecord} value={winnerSide} onChange={(event) => { markDraftDirty(); setWinnerSide(event.target.value as "red" | "blue"); }}><option value="red">红方</option><option value="blue">蓝方</option></select></label><strong><span>红</span>{redTotalKills}<b>:</b>{blueTotalKills}<span>蓝</span></strong>{canEdit && <button className="btn-primary" disabled={Boolean(busy) || !canSubmit} onClick={() => setSubmitConfirmationOpen(true)}>正式提交并锁定</button>}</div>
+        {hasUnconfirmedEdits && <p className="feature-note" role="status">选手数据已修改，请保存复核结果后再正式提交。</p>}
       </section>}
 
       <div className="feature-two-columns match-secondary-grid">
@@ -546,8 +570,8 @@ export function MatchWorkspace() {
         {ownSide && <section className="match-secondary-section"><span className="match-section-label">队内工具</span><h2>本队战术复盘</h2><p>仅本队成员进入对应战术室；提交前各自标注，提交后队内只读复盘。</p><div className="feature-row-actions"><Link className={`btn-subtle match-team-link match-team-link--${ownSide}`} href={`${routePrefix}/tournaments/${tournamentId}/matches/${matchId}/tactics/${ownSide}`}>进入本队战术室</Link></div></section>}
       </div>
 
-      {detail.access.isSuperAdmin && detail.match.status === "SUBMITTED" && <section className="match-sheet"><div className="match-section-heading"><div className="match-section-copy"><span className="match-section-index">04</span><div><span className="match-section-label">审计操作</span><h2>超管纠错</h2></div></div></div><div className="correction-grid"><label>选手<select value={correction.playerId} onChange={(event) => setCorrection({ ...correction, playerId: event.target.value })}><option value="">选择选手</option>{players.map((player) => <option key={player.id} value={player.id}>{player.gameNickname}</option>)}</select></label><label>字段<select value={correction.field} onChange={(event) => setCorrection({ ...correction, field: event.target.value })}><option value="score">评分</option><option value="gameNickname">昵称</option><option value="heroName">英雄</option><option value="roleType">分路</option>{ALL_STATS.map((field) => <option value={field} key={field}>{STAT_LABELS[field]}</option>)}</select></label><label>{correction.field === "participationRate" ? "新值（%）" : "新值"}<input type={ALL_STATS.includes(correction.field as MatchStatField) ? "number" : undefined} min={correction.field === "participationRate" ? "0" : undefined} max={correction.field === "participationRate" ? "100" : undefined} step={correction.field === "participationRate" ? "0.01" : undefined} value={correction.value} onChange={(event) => setCorrection({ ...correction, value: event.target.value })} /></label><label>修改原因<input placeholder="至少 5 字" value={correction.reason} onChange={(event) => setCorrection({ ...correction, reason: event.target.value })} /></label><button className="btn-primary" disabled={busy === "correct" || correction.reason.trim().length < 5} onClick={correct}>{busy === "correct" ? "保存中…" : "保存审计纠错"}</button></div></section>}
+      {detail.access.isSuperAdmin && detail.match.status === "SUBMITTED" && <section className="match-sheet"><div className="match-section-heading"><div className="match-section-copy"><div><span className="match-section-label">审计操作</span><h2>超管纠错</h2></div></div></div><div className="correction-grid"><label>选手<select value={correction.playerId} onChange={(event) => setCorrection({ ...correction, playerId: event.target.value })}><option value="">选择选手</option>{players.map((player) => <option key={player.id} value={player.id}>{player.gameNickname}</option>)}</select></label><label>字段<select value={correction.field} onChange={(event) => setCorrection({ ...correction, field: event.target.value })}><option value="score">评分</option><option value="gameNickname">昵称</option><option value="heroName">英雄</option><option value="roleType">分路</option>{ALL_STATS.map((field) => <option value={field} key={field}>{STAT_LABELS[field]}</option>)}</select></label><label>{correction.field === "participationRate" ? "新值（%）" : "新值"}<input type={ALL_STATS.includes(correction.field as MatchStatField) ? "number" : undefined} min={correction.field === "participationRate" ? "0" : undefined} max={correction.field === "participationRate" ? "100" : undefined} step={correction.field === "participationRate" ? "0.01" : undefined} value={correction.value} onChange={(event) => setCorrection({ ...correction, value: event.target.value })} /></label><label>修改原因<input placeholder="至少 5 字" value={correction.reason} onChange={(event) => setCorrection({ ...correction, reason: event.target.value })} /></label><button className="btn-primary" disabled={busy === "correct" || correction.reason.trim().length < 5} onClick={correct}>{busy === "correct" ? "保存中…" : "保存审计纠错"}</button></div></section>}
       <ConfirmDialog open={submitConfirmationOpen} title="正式提交并锁定比赛档案？" description="提交后原图、十人数据和战术标注都会进入只读复盘状态。请确认胜方与比分无误。" confirmLabel="确认提交并锁定" danger={false} busy={busy === "submit"} onClose={() => setSubmitConfirmationOpen(false)} onConfirm={() => void submit()} />
-    </main>
+    </article>
   );
 }

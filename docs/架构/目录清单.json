@@ -1,0 +1,2095 @@
+[
+  {
+    "目录": ".github",
+    "分类": "协作与自动化",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": ".github/导读.md"
+  },
+  {
+    "目录": ".github/workflows",
+    "分类": "协作与自动化",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "config",
+    "分类": "项目治理",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "config/导读.md"
+  },
+  {
+    "目录": "src",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "src/导读.md"
+  },
+  {
+    "目录": "src/app",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 8,
+    "导读": "src/app/导读.md"
+  },
+  {
+    "目录": "src/app/admin",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "src/app/admin/announcements",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/admin/combat",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/admin/heroes",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/admin/monitor",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/admin/settings",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/admin/tournaments",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/admin/users",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": "src/app/api/导读.md"
+  },
+  {
+    "目录": "src/app/api/admin",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/announcements",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/combat-posts",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/matches",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/matches/[matchId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/matches/[matchId]/corrections",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/resources",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/settings",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/stats",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/sync-status",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/tournaments",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/users",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/admin/users/[id]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/announcements",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/announcements/[id]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/auth",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/auth/change-password",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/auth/login",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/auth/logout",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/auth/me",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/auth/register",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/auth/reset-password",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/auth/security-question",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/avatars",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/avatars/[filename]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/changelog",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/combat-posts",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/combat-posts/[postId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/combat-posts/[postId]/comments",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/combat-posts/[postId]/comments/[commentId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/combat-posts/[postId]/like",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/combat-posts/[postId]/video",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/combat-posts/policy",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/equipment",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/equipment/[id]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/health",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/heroes",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/heroes/[id]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/heroes/assets",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/heroes/assets/[...segments]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/heroes/watch",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/me",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/me/avatar",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/me/profile",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/official-news",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/resources",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/resources/data",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/resources/leases",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/admin",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/admin/resign",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/extend",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/join",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/kick",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/leave",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/confirmation",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/disputes",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/recognitions",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/screenshots",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/screenshots/[type]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/submit",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/tactics",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/tactics/[side]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/tactics/[side]/layers",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/tactics/[side]/layers/[layerId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/tactics/[side]/layers/[layerId]/markers",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/tactics/[side]/layers/[layerId]/route",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/tactics/[side]/markers",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/tactics/[side]/markers/[markerId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/tactics/[side]/routes",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/matches/[matchId]/tactics/[side]/routes/[routeId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/picks",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/split",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/temp-application",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/temp-application/[appId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/[id]/temp-player",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/join-by-code",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/tournaments/public",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/users",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/users/me",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/users/me/heroes",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/api/users/me/roles",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/changelog",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/changelog/[slug]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/combat",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/combat/[postId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/debug",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "src/app/debug/login-effect",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/debug/orb-colors",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/equipment",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/equipment/[id]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/heroes",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/heroes/[id]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/login",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "src/app/m/导读.md"
+  },
+  {
+    "目录": "src/app/m/admin",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/admin/announcements",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/admin/combat",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/admin/heroes",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/admin/monitor",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/admin/settings",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/admin/tournaments",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/admin/users",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/changelog",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/changelog/[slug]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/combat",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/combat/[postId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/debug",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/debug/login-effect",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/debug/orb-colors",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/equipment",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/equipment/[id]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/heroes",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/heroes/[id]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/login",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/me",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/monitor",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/register",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/tournaments",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/tournaments/[id]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/tournaments/[id]/matches",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/tournaments/[id]/matches/[matchId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/tournaments/[id]/matches/[matchId]/tactics",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/m/tournaments/[id]/matches/[matchId]/tactics/[side]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/me",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/monitor",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/register",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/tournaments",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/tournaments/[id]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/tournaments/[id]/matches",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/tournaments/[id]/matches/[matchId]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/app/tournaments/[id]/matches/[matchId]/tactics",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 0,
+    "导读": null
+  },
+  {
+    "目录": "src/app/tournaments/[id]/matches/[matchId]/tactics/[side]",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/core",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": "src/core/导读.md"
+  },
+  {
+    "目录": "src/core/game",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 8,
+    "导读": "src/core/game/导读.md"
+  },
+  {
+    "目录": "src/core/team-balancing",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 5,
+    "导读": "src/core/team-balancing/导读.md"
+  },
+  {
+    "目录": "src/features",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": "src/features/导读.md"
+  },
+  {
+    "目录": "src/features/admin",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/admin/导读.md"
+  },
+  {
+    "目录": "src/features/admin/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/admin/client/导读.md"
+  },
+  {
+    "目录": "src/features/admin/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "src/features/admin/server/导读.md"
+  },
+  {
+    "目录": "src/features/announcements",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/announcements/导读.md"
+  },
+  {
+    "目录": "src/features/announcements/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": "src/features/announcements/client/导读.md"
+  },
+  {
+    "目录": "src/features/announcements/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/announcements/server/导读.md"
+  },
+  {
+    "目录": "src/features/auth",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "src/features/auth/导读.md"
+  },
+  {
+    "目录": "src/features/auth/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": "src/features/auth/client/导读.md"
+  },
+  {
+    "目录": "src/features/auth/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/auth/server/导读.md"
+  },
+  {
+    "目录": "src/features/calendar",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "src/features/calendar/导读.md"
+  },
+  {
+    "目录": "src/features/combat-posts",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "src/features/combat-posts/导读.md"
+  },
+  {
+    "目录": "src/features/combat-posts/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/combat-posts/client/导读.md"
+  },
+  {
+    "目录": "src/features/combat-posts/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": "src/features/combat-posts/server/导读.md"
+  },
+  {
+    "目录": "src/features/cron",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 6,
+    "导读": "src/features/cron/导读.md"
+  },
+  {
+    "目录": "src/features/equipment",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": "src/features/equipment/导读.md"
+  },
+  {
+    "目录": "src/features/equipment/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 5,
+    "导读": "src/features/equipment/client/导读.md"
+  },
+  {
+    "目录": "src/features/equipment/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "src/features/equipment/server/导读.md"
+  },
+  {
+    "目录": "src/features/heroes",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/heroes/导读.md"
+  },
+  {
+    "目录": "src/features/heroes/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 5,
+    "导读": "src/features/heroes/client/导读.md"
+  },
+  {
+    "目录": "src/features/heroes/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 7,
+    "导读": "src/features/heroes/server/导读.md"
+  },
+  {
+    "目录": "src/features/matches",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": "src/features/matches/导读.md"
+  },
+  {
+    "目录": "src/features/matches/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/matches/client/导读.md"
+  },
+  {
+    "目录": "src/features/matches/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 6,
+    "导读": "src/features/matches/server/导读.md"
+  },
+  {
+    "目录": "src/features/media",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": "src/features/media/导读.md"
+  },
+  {
+    "目录": "src/features/media/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "src/features/media/server/导读.md"
+  },
+  {
+    "目录": "src/features/monitor",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "src/features/monitor/导读.md"
+  },
+  {
+    "目录": "src/features/monitor/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "src/features/monitor/client/导读.md"
+  },
+  {
+    "目录": "src/features/official-news",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": "src/features/official-news/导读.md"
+  },
+  {
+    "目录": "src/features/official-news/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/official-news/server/导读.md"
+  },
+  {
+    "目录": "src/features/profile",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/profile/导读.md"
+  },
+  {
+    "目录": "src/features/profile/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 5,
+    "导读": "src/features/profile/client/导读.md"
+  },
+  {
+    "目录": "src/features/profile/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": "src/features/profile/server/导读.md"
+  },
+  {
+    "目录": "src/features/resource-scheduler",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/resource-scheduler/导读.md"
+  },
+  {
+    "目录": "src/features/resource-scheduler/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": "src/features/resource-scheduler/client/导读.md"
+  },
+  {
+    "目录": "src/features/resource-scheduler/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": "src/features/resource-scheduler/server/导读.md"
+  },
+  {
+    "目录": "src/features/shared",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": "src/features/shared/导读.md"
+  },
+  {
+    "目录": "src/features/shared/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/shared/client/导读.md"
+  },
+  {
+    "目录": "src/features/tactics",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "src/features/tactics/导读.md"
+  },
+  {
+    "目录": "src/features/tactics/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/tactics/client/导读.md"
+  },
+  {
+    "目录": "src/features/tactics/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/tactics/server/导读.md"
+  },
+  {
+    "目录": "src/features/tournaments",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/tournaments/导读.md"
+  },
+  {
+    "目录": "src/features/tournaments/client",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/tournaments/client/导读.md"
+  },
+  {
+    "目录": "src/features/tournaments/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 11,
+    "导读": "src/features/tournaments/server/导读.md"
+  },
+  {
+    "目录": "src/features/users",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": "src/features/users/导读.md"
+  },
+  {
+    "目录": "src/features/users/server",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "src/features/users/server/导读.md"
+  },
+  {
+    "目录": "src/lib",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 29,
+    "导读": "src/lib/导读.md"
+  },
+  {
+    "目录": "src/lib/storage",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": "src/lib/storage/导读.md"
+  },
+  {
+    "目录": "src/web",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 10,
+    "导读": "src/web/导读.md"
+  },
+  {
+    "目录": "src/web/components",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": "src/web/components/导读.md"
+  },
+  {
+    "目录": "src/web/components/admin",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 6,
+    "导读": null
+  },
+  {
+    "目录": "src/web/components/arena",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": null
+  },
+  {
+    "目录": "src/web/components/auth",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": null
+  },
+  {
+    "目录": "src/web/components/content",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "src/web/components/hero",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 6,
+    "导读": null
+  },
+  {
+    "目录": "src/web/components/home",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 8,
+    "导读": null
+  },
+  {
+    "目录": "src/web/components/layout",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 7,
+    "导读": null
+  },
+  {
+    "目录": "src/web/components/layout/alternate",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/web/components/match",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "src/web/components/me",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": null
+  },
+  {
+    "目录": "src/web/components/tournament",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 15,
+    "导读": "src/web/components/tournament/导读.md"
+  },
+  {
+    "目录": "src/web/components/ui",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 6,
+    "导读": null
+  },
+  {
+    "目录": "src/web/styles",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 11,
+    "导读": "src/web/styles/导读.md"
+  },
+  {
+    "目录": "src/web/themes",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 4,
+    "导读": "src/web/themes/导读.md"
+  },
+  {
+    "目录": "src/workers",
+    "分类": "应用源码",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "prisma",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "prisma/导读.md"
+  },
+  {
+    "目录": "prisma/migrations",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "prisma/migrations/导读.md"
+  },
+  {
+    "目录": "prisma/migrations/20260623103519_init",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "prisma/migrations/20260623104500_add_constraints",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "prisma/migrations/20260725090000_add_player_identity_and_hero_secondary_lanes",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "prisma/migrations/20260725140000_mark_temporary_users",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "prisma/migrations/20260725150000_reconcile_legacy_schema",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "prisma/migrations/20260812090000_harden_auth_sessions",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "prisma/migrations/20260812100000_add_tournament_indexes",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "prisma/migrations/20260812140000_add_match_posts_and_tactics",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "prisma/migrations/20260905090000_review_state_and_account_lifecycle",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "prisma/migrations/20261119090000_reopen_premature_match_confirmations",
+    "分类": "数据库结构",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "public",
+    "分类": "公开资源",
+    "生命周期": "资源",
+    "直接文件数": 3,
+    "导读": "public/导读.md"
+  },
+  {
+    "目录": "public/art",
+    "分类": "公开资源",
+    "生命周期": "资源",
+    "直接文件数": 8,
+    "导读": "public/art/导读.md"
+  },
+  {
+    "目录": "public/fonts",
+    "分类": "公开资源",
+    "生命周期": "资源",
+    "直接文件数": 12,
+    "导读": "public/fonts/导读.md"
+  },
+  {
+    "目录": "public/heroes",
+    "分类": "公开资源",
+    "生命周期": "资源",
+    "直接文件数": 1,
+    "导读": "public/heroes/导读.md"
+  },
+  {
+    "目录": "public/images",
+    "分类": "公开资源",
+    "生命周期": "资源",
+    "直接文件数": 2,
+    "导读": "public/images/导读.md"
+  },
+  {
+    "目录": "data",
+    "分类": "持久内容",
+    "生命周期": "持久数据",
+    "直接文件数": 2,
+    "导读": "data/导读.md"
+  },
+  {
+    "目录": "data/announcements",
+    "分类": "持久内容",
+    "生命周期": "持久数据",
+    "直接文件数": 6,
+    "导读": "data/announcements/导读.md"
+  },
+  {
+    "目录": "scripts",
+    "分类": "操作入口",
+    "生命周期": "源码",
+    "直接文件数": 6,
+    "导读": "scripts/导读.md"
+  },
+  {
+    "目录": "scripts/assets",
+    "分类": "操作入口",
+    "生命周期": "源码",
+    "直接文件数": 3,
+    "导读": "scripts/assets/导读.md"
+  },
+  {
+    "目录": "scripts/compose",
+    "分类": "操作入口",
+    "生命周期": "源码",
+    "直接文件数": 8,
+    "导读": "scripts/compose/导读.md"
+  },
+  {
+    "目录": "scripts/database",
+    "分类": "操作入口",
+    "生命周期": "源码",
+    "直接文件数": 12,
+    "导读": "scripts/database/导读.md"
+  },
+  {
+    "目录": "scripts/deployment",
+    "分类": "操作入口",
+    "生命周期": "源码",
+    "直接文件数": 12,
+    "导读": "scripts/deployment/导读.md"
+  },
+  {
+    "目录": "scripts/development",
+    "分类": "操作入口",
+    "生命周期": "源码",
+    "直接文件数": 2,
+    "导读": "scripts/development/导读.md"
+  },
+  {
+    "目录": "scripts/maintenance",
+    "分类": "操作入口",
+    "生命周期": "源码",
+    "直接文件数": 11,
+    "导读": "scripts/maintenance/导读.md"
+  },
+  {
+    "目录": "scripts/quality",
+    "分类": "操作入口",
+    "生命周期": "源码",
+    "直接文件数": 7,
+    "导读": "scripts/quality/导读.md"
+  },
+  {
+    "目录": "scripts/runtime",
+    "分类": "操作入口",
+    "生命周期": "源码",
+    "直接文件数": 7,
+    "导读": "scripts/runtime/导读.md"
+  },
+  {
+    "目录": "docker",
+    "分类": "容器运行",
+    "生命周期": "源码",
+    "直接文件数": 7,
+    "导读": "docker/导读.md"
+  },
+  {
+    "目录": "services",
+    "分类": "独立服务",
+    "生命周期": "源码",
+    "直接文件数": 1,
+    "导读": "services/导读.md"
+  },
+  {
+    "目录": "services/ocr",
+    "分类": "独立服务",
+    "生命周期": "源码",
+    "直接文件数": 9,
+    "导读": "services/ocr/导读.md"
+  },
+  {
+    "目录": "tests",
+    "分类": "验证体系",
+    "生命周期": "测试源码",
+    "直接文件数": 1,
+    "导读": "tests/导读.md"
+  },
+  {
+    "目录": "tests/deployment",
+    "分类": "验证体系",
+    "生命周期": "测试源码",
+    "直接文件数": 18,
+    "导读": "tests/deployment/导读.md"
+  },
+  {
+    "目录": "tests/e2e",
+    "分类": "验证体系",
+    "生命周期": "测试源码",
+    "直接文件数": 27,
+    "导读": "tests/e2e/导读.md"
+  },
+  {
+    "目录": "tests/fixtures",
+    "分类": "验证体系",
+    "生命周期": "测试源码",
+    "直接文件数": 1,
+    "导读": "tests/fixtures/导读.md"
+  },
+  {
+    "目录": "tests/fixtures/ocr",
+    "分类": "验证体系",
+    "生命周期": "测试源码",
+    "直接文件数": 1,
+    "导读": "tests/fixtures/ocr/导读.md"
+  },
+  {
+    "目录": "tests/fixtures/ocr/boxes",
+    "分类": "验证体系",
+    "生命周期": "测试源码",
+    "直接文件数": 7,
+    "导读": "tests/fixtures/ocr/boxes/导读.md"
+  },
+  {
+    "目录": "tests/fixtures/ocr/images",
+    "分类": "验证体系",
+    "生命周期": "测试源码",
+    "直接文件数": 7,
+    "导读": "tests/fixtures/ocr/images/导读.md"
+  },
+  {
+    "目录": "tests/integration",
+    "分类": "验证体系",
+    "生命周期": "测试源码",
+    "直接文件数": 5,
+    "导读": "tests/integration/导读.md"
+  },
+  {
+    "目录": "tests/ocr",
+    "分类": "验证体系",
+    "生命周期": "测试源码",
+    "直接文件数": 7,
+    "导读": "tests/ocr/导读.md"
+  },
+  {
+    "目录": "tests/support",
+    "分类": "验证体系",
+    "生命周期": "测试源码",
+    "直接文件数": 4,
+    "导读": "tests/support/导读.md"
+  },
+  {
+    "目录": "tests/unit",
+    "分类": "验证体系",
+    "生命周期": "测试源码",
+    "直接文件数": 22,
+    "导读": "tests/unit/导读.md"
+  },
+  {
+    "目录": "tools",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 1,
+    "导读": "tools/导读.md"
+  },
+  {
+    "目录": "tools/promotional-video",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 4,
+    "导读": "tools/promotional-video/导读.md"
+  },
+  {
+    "目录": "tools/promotional-video/captures",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 7,
+    "导读": "tools/promotional-video/captures/导读.md"
+  },
+  {
+    "目录": "tools/promotional-video/music",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 2,
+    "导读": "tools/promotional-video/music/导读.md"
+  },
+  {
+    "目录": "tools/promotional-video/narration",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 9,
+    "导读": "tools/promotional-video/narration/导读.md"
+  },
+  {
+    "目录": "tools/promotional-video/scenes",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 9,
+    "导读": "tools/promotional-video/scenes/导读.md"
+  },
+  {
+    "目录": "tools/promotional-video/scripts",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 6,
+    "导读": "tools/promotional-video/scripts/导读.md"
+  },
+  {
+    "目录": "tools/promotional-video/v2",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 10,
+    "导读": "tools/promotional-video/v2/导读.md"
+  },
+  {
+    "目录": "tools/promotional-video/v2/audio-probe",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v2/motion-probe",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 4,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v2/music-probe",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v2/qa",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v3",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 16,
+    "导读": "tools/promotional-video/v3/导读.md"
+  },
+  {
+    "目录": "tools/promotional-video/v3/art",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v3/captures",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 3,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v3/captures/A-home-and-three-steps",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v3/captures/B-hero-role-and-search",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v3/captures/B2-zhaoyun-stats-and-skills",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v3/captures/C-equipment-filter-and-passives",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v3/captures/D-mobile-home",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v3/music",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 5,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v3/qa",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v3/rendered",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 1,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/v3/voice",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 2,
+    "导读": null
+  },
+  {
+    "目录": "tools/promotional-video/verification",
+    "分类": "制作工程",
+    "生命周期": "交付内容",
+    "直接文件数": 11,
+    "导读": "tools/promotional-video/verification/导读.md"
+  },
+  {
+    "目录": "docs",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 2,
+    "导读": "docs/导读.md"
+  },
+  {
+    "目录": "docs/tmp",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 3,
+    "导读": "docs/tmp/导读.md"
+  },
+  {
+    "目录": "docs/产品",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 3,
+    "导读": "docs/产品/导读.md"
+  },
+  {
+    "目录": "docs/归档",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 4,
+    "导读": "docs/归档/导读.md"
+  },
+  {
+    "目录": "docs/归档/历史计划",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 7,
+    "导读": "docs/归档/历史计划/导读.md"
+  },
+  {
+    "目录": "docs/归档/历史设计",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 4,
+    "导读": "docs/归档/历史设计/导读.md"
+  },
+  {
+    "目录": "docs/归档/审计记录",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 2,
+    "导读": "docs/归档/审计记录/导读.md"
+  },
+  {
+    "目录": "docs/归档/评审记录",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 6,
+    "导读": "docs/归档/评审记录/导读.md"
+  },
+  {
+    "目录": "docs/架构",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 8,
+    "导读": "docs/架构/导读.md"
+  },
+  {
+    "目录": "docs/版本",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 4,
+    "导读": "docs/版本/导读.md"
+  },
+  {
+    "目录": "docs/计划",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 2,
+    "导读": "docs/计划/导读.md"
+  },
+  {
+    "目录": "docs/设计",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 4,
+    "导读": "docs/设计/导读.md"
+  },
+  {
+    "目录": "docs/运维",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 15,
+    "导读": "docs/运维/导读.md"
+  },
+  {
+    "目录": "docs/运维/配置模板",
+    "分类": "中文文档",
+    "生命周期": "文档",
+    "直接文件数": 5,
+    "导读": "docs/运维/配置模板/导读.md"
+  }
+]

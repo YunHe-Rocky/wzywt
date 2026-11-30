@@ -1,10 +1,11 @@
+import { mkdir } from "node:fs/promises";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { chromium } from "playwright";
 
 const BASE_URL = "http://127.0.0.1:8001";
 const CHROME_PATH = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const SCREENSHOT_PATH = path.resolve(".planning/time-wheel-mobile.png");
+const SCREENSHOT_PATH = path.resolve(".cache/test-results/time-wheel-mobile.png");
 
 const hero = {
   id: 167,
@@ -24,6 +25,8 @@ const hero = {
   minggeName: null,
   minggeRelatedId: null,
 };
+
+await mkdir(path.resolve(".cache/test-results"), { recursive: true });
 
 const browser = await chromium.launch({
   headless: true,
@@ -110,6 +113,7 @@ try {
       body: JSON.stringify({ tournaments: [], publicTournaments: [] }),
     }));
     await page.goto(`${BASE_URL}/tournaments`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "创建房间", exact: true }).click();
     await page.getByRole("button", { name: "截止时间", exact: true }).click();
 
     const dialog = page.getByRole("dialog", { name: "设置报名截止时间" });

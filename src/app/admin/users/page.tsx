@@ -74,9 +74,8 @@ export default function AdminUsersPage() {
   const totalPages = Math.ceil(total / 20);
 
   return (
-    <div className="px-6 py-8">
-      <h1 className="text-xl font-bold mb-1">用户管理</h1>
-      <p className="text-[12px] text-text-muted mb-5">共 {total} 个用户</p>
+    <div className="admin-page">
+      <header className="admin-page-heading"><h1>用户管理</h1><p>共 {total} 个用户</p></header>
       {error && <p role="alert" className="mb-4 text-[12px] text-red">{error}</p>}
 
       {loading ? (
@@ -84,8 +83,8 @@ export default function AdminUsersPage() {
       ) : users.length === 0 ? (
         <div className="text-center py-16 text-text-muted text-sm">暂无用户</div>
       ) : (
-        <div className="card !p-0 overflow-hidden">
-          <div style={{ overflowX: "auto" }}>
+        <div className="operations-register">
+          <div className="operations-table-scroll" role="region" tabIndex={0} aria-label="用户管理明细">
             <table className="w-full text-sm border-collapse">
               <thead>
                 <tr className="border-b border-border-light bg-black/[0.015]">

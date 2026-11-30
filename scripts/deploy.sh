@@ -8,9 +8,10 @@ SCRIPT_SOURCE_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 # OCR has its own process manager and never enters website release activation.
 if [[ "${1:-}" == "--ocr" ]]; then
   shift
-  exec bash "$SCRIPT_DIR/deploy-ocr.sh" "$@"
+  exec bash "$SCRIPT_DIR/deployment/deploy-ocr.sh" "$@"
 fi
 CHECK_ONLY=0
+PREPARE_HERO_STORAGE=0
 CLI_ENV_FILE=""
 
 TEMP_FILES=()
@@ -74,13 +75,14 @@ check_source_clean() {
 
 usage() {
   cat <<'USAGE'
-Usage: bash scripts/deploy.sh [--check] [--env-file PATH]
+Usage: bash scripts/deploy.sh [--check|--prepare-hero-storage] [--env-file PATH]
        bash scripts/deploy.sh --ocr [--start|--check|--serve|--status|--logs]
 
   --check          Resolve and validate project paths, commands, PM2 ownership,
                    and configured system services without deploying a release.
+  --prepare-hero-storage  Migrate existing hero caches after this project's Web and Cron have been stopped; no process state is changed.
   --env-file PATH  Use this project environment file instead of auto-discovery.
-  --ocr           Run the independent OCR test service launcher (see docs/operations/ocr.md).
+  --ocr           Run the independent OCR test service launcher (see docs/运维/截图辅助识别.md).
 USAGE
 }
 
@@ -119,6 +121,10 @@ while (($#)); do
       CHECK_ONLY=1
       shift
       ;;
+    --prepare-hero-storage)
+      PREPARE_HERO_STORAGE=1
+      shift
+      ;;
     --env-file)
       (($# >= 2)) || fail "--env-file requires a path"
       CLI_ENV_FILE="$2"
@@ -133,6 +139,7 @@ while (($#)); do
       ;;
   esac
 done
+[[ "$CHECK_ONLY" != "1" || "$PREPARE_HERO_STORAGE" != "1" ]] || fail "choose --check or --prepare-hero-storage"
 
 resolve_command() {
   local label="$1" explicit="$2"
@@ -228,7 +235,7 @@ fail_backup_path() {
   printf '[deploy] ERROR: DEPLOY_DB_BACKUP_DIR=%s: %s (user=%s)\n' "$BACKUP_DIR" "$reason" "$ACTUAL_RUN_USER" >&2
   printf '[deploy] ERROR: Read-only path inspection: %s\n' "$diagnostic" >&2
   printf '[deploy] ERROR: Use a dedicated backup directory writable/searchable by the deployment user; check every parent directory for search permission.\n' >&2
-  fail "Ask an administrator to fix only the verified backup destination. No backup path was changed, no permission was modified, and backup must not be skipped. See docs/operations/deploy-advanced.md"
+  fail "Ask an administrator to fix only the verified backup destination. No backup path was changed, no permission was modified, and backup must not be skipped. See docs/运维/宿主准备与高级部署.md"
 }
 
 check_runtime_permissions() {
@@ -307,7 +314,7 @@ ENV_FILE="$($REALPATH_BIN -e -- "$ENV_FILE")"
 
 CONFIG_FILE=""
 new_temp_file CONFIG_FILE
-if ! "$NODE_BIN" "$SCRIPT_DIR/deploy-env.mjs" "$ENV_FILE" >"$CONFIG_FILE"; then
+if ! "$NODE_BIN" "$SCRIPT_DIR/deployment/deploy-env.mjs" "$ENV_FILE" >"$CONFIG_FILE"; then
   fail "could not parse deployment settings from $ENV_FILE"
 fi
 while IFS= read -r -d '' key; do
@@ -551,12 +558,12 @@ HOST_SNAPSHOT_NAME="$(date -u +%Y%m%d%H%M%S)-host-$$.json"
 RUNTIME_SNAPSHOT_NAME="$(date -u +%Y%m%d%H%M%S)-runtime-services-$$.json"
 inspect_host() {
   local host_status=0 runtime_status=0 persisted="" runtime_persisted=""
-  "$NODE_BIN" "$SCRIPT_DIR/inspect-deploy-host.mjs" \
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/inspect-deploy-host.mjs" \
     --snapshot "$HOST_SNAPSHOT_FILE" \
     --manifest "$HOST_MANIFEST" \
     --systemctl "$SYSTEMCTL_BIN" \
     "${HOST_CORE_ARGS[@]}" || host_status=$?
-  "$NODE_BIN" "$SCRIPT_DIR/inspect-runtime-services.mjs" \
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/inspect-runtime-services.mjs" \
     --env-file "$ENV_FILE" \
     --snapshot "$RUNTIME_SERVICE_SNAPSHOT_FILE" \
     --systemctl "$SYSTEMCTL_BIN" || runtime_status=$?
@@ -597,14 +604,15 @@ PM2_STATE_FILE=""
 new_temp_file PM2_STATE_FILE
 check_pm2_ownership() {
   "$PM2_BIN" jlist >"$PM2_STATE_FILE" || fail "could not read the global PM2 process list"
-  "$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" pm2-before \
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" pm2-before \
     "$BASE_DIR" "$CURRENT_TARGET" "$PM2_WEB_NAME" "$PM2_CRON_NAME" <"$PM2_STATE_FILE" \
     || fail "PM2 process ownership validation failed"
 }
 
 check_source_clean "preflight"
 log "preflight user=$ACTUAL_RUN_USER source=$SOURCE_DIR env=$ENV_FILE environment=$DEPLOY_ENVIRONMENT"
-"$NODE_BIN" "$SCRIPT_DIR/check-ocr-config.mjs" "$ENV_FILE" || fail "OCR configuration is invalid; website release was not deployed"
+"$NODE_BIN" "$SCRIPT_DIR/deployment/check-ocr-config.mjs" "$ENV_FILE" || fail "OCR configuration is invalid; website release was not deployed"
+"$NODE_BIN" "$SCRIPT_DIR/deployment/check-network-config.mjs" "$ENV_FILE" || fail "Network ingress configuration is invalid; website release was not deployed"
 check_runtime_permissions
 "$GIT_BIN" -C "$SOURCE_DIR" check-ref-format --branch "$BRANCH" >/dev/null \
   || fail "DEPLOY_BRANCH is not a valid branch name"
@@ -613,12 +621,16 @@ check_runtime_permissions
 
 resolve_current_target
 inspect_host
-PUBLIC_ORIGIN="$("$NODE_BIN" "$SCRIPT_DIR/public-entry-smoke.mjs" "$PUBLIC_ORIGIN" --validate-origin)" \
+PUBLIC_ORIGIN="$("$NODE_BIN" "$SCRIPT_DIR/deployment/public-entry-smoke.mjs" "$PUBLIC_ORIGIN" --validate-origin)" \
   || fail "PUBLIC_ORIGIN is invalid"
 export PUBLIC_ORIGIN
 log "environment=$DEPLOY_ENVIRONMENT origin=$PUBLIC_ORIGIN"
 check_pm2_ownership
 check_deploy_disk_space
+if [[ "$PREPARE_HERO_STORAGE" != "1" ]]; then
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/hero-storage.mjs" check "$BASE_DIR" "$CURRENT_TARGET" \
+    || fail "hero storage requires one-time preparation; stop only $PM2_WEB_NAME and $PM2_CRON_NAME, then run bash scripts/deploy.sh --prepare-hero-storage with the same configuration"
+fi
 
 log "project=$PROJECT_NAME package=$PACKAGE_NAME source=$SOURCE_DIR base=$BASE_DIR"
 log "run-user=$ACTUAL_RUN_USER group=$ACTUAL_RUN_GROUP env=$ENV_FILE ref=$TARGET_REF"
@@ -643,6 +655,13 @@ resolve_current_target
 inspect_host
 check_pm2_ownership
 check_deploy_disk_space
+if [[ "$PREPARE_HERO_STORAGE" == "1" ]]; then
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/hero-storage.mjs" prepare "$BASE_DIR" "$CURRENT_TARGET" "$PM2_WEB_NAME" "$PM2_CRON_NAME" <"$PM2_STATE_FILE" \
+    || fail "hero storage preparation failed; Web/Cron process states were not changed"
+  log "hero storage prepared; original directories retained, no build/database migration/process change performed"
+  exit 0
+fi
+"$NODE_BIN" "$SCRIPT_DIR/deployment/hero-storage.mjs" check "$BASE_DIR" "$CURRENT_TARGET"
 
 log "fetch $REMOTE/$BRANCH"
 "$GIT_BIN" -C "$SOURCE_DIR" fetch --prune "$REMOTE" "+refs/heads/$BRANCH:$TARGET_REF"
@@ -658,17 +677,18 @@ mkdir -- "$RELEASE_DIR"
 
 log "prepare release $RELEASE_ID from $TARGET_REF"
 "$GIT_BIN" -C "$SOURCE_DIR" archive --format=tar "$TARGET_REF" | "$TAR_BIN" -xf - -C "$RELEASE_DIR"
-[[ -f "$RELEASE_DIR/scripts/redis-doctor.mjs" ]] \
+[[ -f "$RELEASE_DIR/scripts/maintenance/redis-doctor.mjs" ]] \
   || fail "target $TARGET_REF ($TARGET_COMMIT) lacks the Redis deployment fix; merge the fix into the selected deployment branch first"
 [[ -f "$RELEASE_DIR/$PM2_CONFIG" ]] || fail "PM2 config is missing from release: $PM2_CONFIG"
 [[ ! -e "$RELEASE_DIR/.env" && ! -L "$RELEASE_DIR/.env" ]] || fail "release unexpectedly contains .env"
 ln -s -- "$ENV_FILE" "$RELEASE_DIR/.env"
+"$NODE_BIN" "$SCRIPT_DIR/deployment/hero-storage.mjs" link "$BASE_DIR" "$RELEASE_DIR"
 
 cd -- "$RELEASE_DIR"
 log "install locked dependencies"
 "$NPM_BIN" ci
 log "verify Redis authentication with the release environment before build"
-"$NODE_BIN" scripts/redis-doctor.mjs --env-file "$ENV_FILE"
+"$NODE_BIN" scripts/maintenance/redis-doctor.mjs --env-file "$ENV_FILE"
 "$NPX_BIN" --no-install prisma generate
 "$NPX_BIN" --no-install prisma validate
 
@@ -676,7 +696,7 @@ log "build before touching the running service"
 "$NPM_BIN" run build
 
 log "create database backup"
-"$NODE_BIN" scripts/db-backup.mjs "$BACKUP_DIR"
+"$NODE_BIN" scripts/maintenance/db-backup.mjs "$BACKUP_DIR"
 
 run_migrations() {
   "$NPX_BIN" --no-install prisma migrate deploy 2>&1 | tee "$MIGRATION_LOG"
@@ -734,7 +754,7 @@ reload_release() {
       --only "$PM2_WEB_NAME,$PM2_CRON_NAME" --update-env || return 1
 
   "$PM2_BIN" jlist >"$PM2_STATE_FILE" || return 1
-  "$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" pm2-after \
+  "$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" pm2-after \
     "$resolved_target" "$release_id" "$PM2_WEB_NAME" "$PM2_CRON_NAME" <"$PM2_STATE_FILE"
 }
 
@@ -749,7 +769,7 @@ wait_for_health() {
       --output "$HEALTH_RESPONSE_FILE" \
       --write-out '%{http_code}' "$HEALTH_URL" 2>"$HEALTH_CURL_ERROR_FILE")"; then
       if [[ "$http_status" =~ ^2[0-9][0-9]$ ]] \
-        && "$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" health "$expected_release" \
+        && "$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" health "$expected_release" \
           <"$HEALTH_RESPONSE_FILE" >/dev/null 2>&1; then
         log "release-aware health passed for $expected_release"
         return 0
@@ -761,7 +781,7 @@ wait_for_health() {
     if ((attempt == 1 || attempt == HEALTH_ATTEMPTS || attempt % 5 == 0)); then
       printf '[deploy] health attempt %s/%s http=%s ' "$attempt" "$HEALTH_ATTEMPTS" "$http_status" >&2
       if [[ -s "$HEALTH_RESPONSE_FILE" ]]; then
-        "$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" health-summary "$expected_release" \
+        "$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" health-summary "$expected_release" \
           <"$HEALTH_RESPONSE_FILE" >&2 || printf 'response=invalid-json\n' >&2
       elif [[ -s "$HEALTH_CURL_ERROR_FILE" ]]; then
         "$NODE_BIN" -e '
@@ -790,7 +810,7 @@ collect_activation_diagnostics() {
     cp -- "$HEALTH_RESPONSE_FILE" "$health_diagnostic" 2>/dev/null || true
     chmod 600 -- "$health_diagnostic" 2>/dev/null || true
     log "last health response saved to $health_diagnostic"
-    "$NODE_BIN" "$SCRIPT_DIR/verify-deploy-state.mjs" health-summary "$RELEASE_ID" \
+    "$NODE_BIN" "$SCRIPT_DIR/deployment/verify-deploy-state.mjs" health-summary "$RELEASE_ID" \
       <"$HEALTH_RESPONSE_FILE" 2>&1 || true
   fi
 
@@ -886,7 +906,7 @@ atomic_switch "$RELEASE_DIR" || rollback_release "could not switch the current r
 log "activate the project through PM2"
 reload_release "$CURRENT_LINK" || rollback_release "PM2 start/reload or release ownership verification failed"
 wait_for_health "$RELEASE_ID" || rollback_release "release-aware health check did not pass"
-"$NODE_BIN" "$SCRIPT_DIR/public-entry-smoke.mjs" "$PUBLIC_ORIGIN" "$RELEASE_ID" \
+"$NODE_BIN" "$SCRIPT_DIR/deployment/public-entry-smoke.mjs" "$PUBLIC_ORIGIN" "$RELEASE_ID" \
   || rollback_release "public release and redirect smoke did not pass"
 "$PM2_BIN" save || rollback_release "PM2 state could not be saved for reboot recovery"
 

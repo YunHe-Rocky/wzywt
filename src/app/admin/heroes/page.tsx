@@ -73,9 +73,9 @@ export default function AdminHeroesPage() {
   }
 
   return (
-    <div className="px-6 py-8">
-      <h1 className="text-xl font-bold mb-1">英雄分路管理</h1>
-      <p className="text-[12px] text-text-muted mb-5">主分路与附属分路修改即保存 · 同步不覆盖 · 共 {heroes.length} 位英雄</p>
+    <div className="admin-page">
+      <header className="admin-page-heading"><h1>英雄分路管理</h1><p>共 {heroes.length} 位英雄</p></header>
+      <p className="operations-hint">修改分路后立即保存，保留至下次编辑。</p>
 
       {/* Filter */}
       <div className="flex gap-1.5 mb-5 flex-wrap">
@@ -102,8 +102,8 @@ export default function AdminHeroesPage() {
       </div>
 
       {/* Table */}
-      <div className="card !p-0 overflow-hidden">
-        <div style={{ overflowX: "auto" }}>
+      <div className="operations-register">
+        <div className="operations-table-scroll" role="region" tabIndex={0} aria-label="英雄分路明细">
           <table className="w-full text-sm border-collapse">
             <thead>
               <tr className="border-b border-border-light bg-black/[0.015]">

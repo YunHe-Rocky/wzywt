@@ -10,7 +10,7 @@ import { chromium } from "playwright";
 
 // Component-level browser regression: real React components and HTTP, isolated data.
 // This harness never connects to the project's database or creates real users/posts.
-const output = path.resolve(".planning/2026-09-16-combat-admin/browser");
+const output = path.resolve(".cache/test-results/2026-09-16-combat-admin/browser");
 await mkdir(output, { recursive: true });
 const bundled = await build({
   stdin: { contents: `import React from "react"; import { createRoot } from "react-dom/client";
@@ -34,8 +34,20 @@ const bundled = await build({
     }));
   } }],
 });
-let styles = (await readFile("src/app/globals.css", "utf8")).replace(/^@import[^\n]*\n/gm, "");
-for (const file of ["arena.css", "arena-motion.css", "arena-glass.css", "admin.css"]) styles += await readFile(`src/web/styles/${file}`, "utf8");
+async function readStyles(file) {
+  const sheet = postcss.parse(await readFile(file, "utf8"), { from: file });
+  for (const rule of [...sheet.nodes]) {
+    if (rule.type !== "atrule" || rule.name !== "import") continue;
+    const imported = /^["'](.+)["']$/.exec(rule.params);
+    assert.ok(imported, `Unexpected CSS import in ${file}`);
+    rule.replaceWith(postcss.parse(await readStyles(path.resolve(path.dirname(file), imported[1]))).nodes);
+  }
+  return sheet.toString();
+}
+const layout = await readFile("src/app/layout.tsx", "utf8");
+const styleFiles = [...layout.matchAll(/^import ["']([^"']+\.css)["'];/gm)].map(([, file]) =>
+  file.startsWith("@/") ? path.join("src", file.slice(2)) : path.resolve("src/app", file));
+const styles = (await Promise.all(styleFiles.map(readStyles))).join("\n");
 const css = (await postcss([tailwindcss]).process(styles, { from: path.resolve("src/app/globals.css") })).css;
 const title = "第一场团战复盘";
 let status = "published"; let deleted = false; let listFailure = false; let overviewFailure = false; let uploaded = false; let moderationFailure = false;
@@ -47,6 +59,11 @@ const server = createServer(async (req, res) => {
   const json = (data, code = 200) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(data)); };
   if (url.pathname === "/bundle.js") { res.writeHead(200, { "Content-Type": "text/javascript" }); return res.end(bundled.outputFiles[0].contents); }
   if (url.pathname === "/style.css") { res.writeHead(200, { "Content-Type": "text/css" }); return res.end(css); }
+  if (/^\/fonts\/[\w-]+\.woff2$/.test(url.pathname)) {
+    const file = path.join("public", url.pathname.slice(1));
+    res.writeHead(200, { "Content-Type": "font/woff2" });
+    return createReadStream(file).pipe(res);
+  }
   if (url.pathname === "/api/admin/stats") return overviewFailure ? json({ error: "概览测试失败" }, 503) : json({ userCount: 20, tournamentCount: 10, activeTournamentCount: 2, heroCount: 130, postCount: 1, hiddenPostCount: 0, videoBytes: 1024, recentPosts: [post()] });
   if (url.pathname === "/api/admin/combat-posts") {
     const matching = !deleted && (!url.searchParams.get("status") || url.searchParams.get("status") === status) && (!url.searchParams.get("q") || title.includes(url.searchParams.get("q")));
@@ -66,7 +83,7 @@ const server = createServer(async (req, res) => {
     return json({ posts: [post()], totalPages: 2, total: 13, page: Number(url.searchParams.get("page") || 1) });
   }
   if (url.pathname === "/video") {
-    const file = path.resolve("artifacts/promotional-video/yanwu-arena-promo-1080p.mp4");
+    const file = path.resolve("tools/promotional-video/yanwu-arena-promo-1080p.mp4");
     const { size } = await stat(file); const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
     const start = range ? Number(range[1]) : 0; const end = range?.[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
     res.writeHead(range ? 206 : 200, { "Content-Type": "video/mp4", "Accept-Ranges": "bytes", "Content-Length": end - start + 1, ...(range ? { "Content-Range": `bytes ${start}-${end}/${size}` } : {}) });
@@ -113,7 +130,7 @@ try {
   await page.getByRole("button", { name: "下一页" }).click(); await page.getByText("第 2 / 2 页").waitFor();
   await page.getByRole("button", { name: "发布动态", exact: true }).click();
   await page.getByLabel("标题", { exact: true }).fill("浏览器视频上传测试"); await page.getByLabel("正文", { exact: true }).fill("这是独立浏览器上传测试，不写入真实数据库。");
-  await page.getByLabel("复盘视频", { exact: true }).setInputFiles("artifacts/promotional-video/yanwu-arena-promo-1080p.mp4");
+  await page.getByLabel("复盘视频", { exact: true }).setInputFiles("tools/promotional-video/yanwu-arena-promo-1080p.mp4");
   await page.locator("form").getByRole("button", { name: "发布动态", exact: true }).click();
   await page.getByText("演武动态已发布", { exact: true }).waitFor(); await page.getByText("第 1 / 2 页").waitFor(); assert.ok(uploaded); assert.equal(uploadRequests, 1);
   listFailure = true; await page.getByRole("button", { name: "刷新", exact: true }).click(); await page.getByRole("button", { name: "重新加载", exact: true }).waitFor();

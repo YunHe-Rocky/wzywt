@@ -29,9 +29,9 @@ export function AdminDashboard() {
     { label: "已隐藏动态", value: stats?.hiddenPostCount, href: "/admin/combat" },
   ];
   return <div className="admin-page">
-    <div className="admin-page-heading"><div><p className="feature-kicker">WORKSPACE</p><h1>运营工作台</h1><p>管理成员与赛事，维护社区内容。</p></div><button className="btn-subtle" disabled={loading} onClick={() => setVersion(v => v + 1)}>{loading ? "正在刷新…" : "刷新概览"}</button></div>
+    <header className="admin-page-heading"><h1>运营工作台</h1><button className="btn-subtle" disabled={loading} onClick={() => setVersion(v => v + 1)}>{loading ? "正在刷新…" : "刷新概览"}</button></header>
     {error && <p className="admin-error" role="alert">{error}，可点击刷新重试。</p>}
-    <div className="admin-stat-grid" aria-busy={loading}>{cards.map(card => <Link className="admin-stat" key={card.label} href={`${prefix}${card.href}`}><span>{card.label}</span><strong>{loading || error ? "—" : card.value ?? 0}</strong><small>前往管理 →</small></Link>)}</div>
+    <div className="admin-stat-grid" aria-busy={loading}>{cards.map(card => <Link className="admin-stat" key={card.label} href={`${prefix}${card.href}`}><span>{card.label}</span><strong>{loading || error ? "—" : card.value ?? 0}</strong></Link>)}</div>
     <div className="admin-overview-grid"><section className="admin-panel"><div className="feature-heading"><h2>常用管理</h2></div><div className="admin-shortcuts">{ADMIN_NAVIGATION.slice(1).map(item => <Link href={`${prefix}${item.path}`} key={item.path}><strong>{item.label} <span aria-hidden="true">↗</span></strong><small>{item.description}</small></Link>)}</div></section>
     <section className="admin-panel"><div className="feature-heading"><h2>最新动态</h2><Link href={`${prefix}/admin/combat`}>管理全部</Link></div>{!loading && !error && stats?.recentPosts.length === 0 && <p className="feature-empty">暂未发布动态</p>}{stats?.recentPosts.map(post => <Link className="admin-recent-post" key={post.id} href={`${prefix}/combat/${post.id}`}><strong>{post.title}</strong><small>{post.author.username} · {post.status === "hidden" ? "已隐藏" : "已发布"}</small></Link>)}
     {stats && !error && <p className="admin-storage-note">赛事 {stats.tournamentCount} 场 · 英雄 {stats.heroCount} 位<br />原始视频占用 {(stats.videoBytes / 1024 ** 2).toFixed(1)} MiB</p>}</section></div>

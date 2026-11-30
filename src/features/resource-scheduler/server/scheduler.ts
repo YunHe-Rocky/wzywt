@@ -146,7 +146,10 @@ export class ResourceScheduler {
 
     try {
       const immediateEntries = page.resources.filter((item) => item.mode === "immediate");
-      const values = await Promise.all(immediateEntries.map(async (item) => [item.name, await this.readEntry(this.requireEntry(lease, item.name))] as const));
+      const values = await Promise.all(immediateEntries.map(async (item) => {
+        const entry = this.requireEntry(lease, item.name);
+        return [item.name, await this.readEntry(entry, item.refreshOnAcquire)] as const;
+      }));
       return { lease: this.toLeaseSnapshot(lease), immediate: Object.fromEntries(values) };
     } catch (error) {
       this.releaseLeaseUnchecked(lease);

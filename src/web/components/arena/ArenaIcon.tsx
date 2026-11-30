@@ -16,6 +16,13 @@ const paths = {
   news: "M3 3h18v18H3V3Zm4 4h10M7 11h10M7 15h4M7 18h10",
   search: "M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2 6 6 6",
   plus: "M12 4v16M4 12h16",
+  top: "M3 20V9l6-6h11l-3 3H10l-4 4v7l-3 3ZM10 20l10-10v10H10Z",
+  jungle: "M4 4c5 2 8 5 8 10 1-4 4-7 8-9-1 7-3 12-8 16C7 17 4 11 4 4Zm8 10v7",
+  mid: "m3 16 13-13h5v5L8 21H3v-5Zm3 1L17 6",
+  adc: "M4 5c8-1 15 6 15 15L4 5Zm0 0v15h15M3 21 17 7m-4 0h4v4",
+  support: "M12 7 3 3l2 8 7 8 7-8 2-8-9 4Zm0 0v12M6 10l6 3 6-3",
+  ticket: "M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4V5Zm12 3v2m0 4v2",
+  film: "M3 5h18v14H3V5Zm0 4h18M7 5l3 4m3-4 3 4m-6 3 4 2-4 2v-4Z",
 } as const;
 
 export type ArenaIconName = keyof typeof paths;

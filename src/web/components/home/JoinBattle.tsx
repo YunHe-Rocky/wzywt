@@ -1,119 +1,128 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import Link from "next/link";
-import {
-  joinTournament,
-  joinTournamentByCode,
-  type JoinRoomPreview,
-} from "@/features/tournaments/client/api";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useAuth } from "@/features/auth/client";
+import { protectedPageLoginRedirect } from "@/features/auth/redirect";
+import type { ApiResult } from "@/features/shared/client/api";
+import { joinTournament, joinTournamentByCode, type JoinRoomPreview } from "@/features/tournaments/client/api";
 import { JoinRoomPreviewModal } from "@/web/components/tournament/JoinRoomPreviewModal";
+import { RoomCodeInput } from "@/web/components/tournament/RoomCodeInput";
+import { ROOM_CODE_PATTERN } from "@/features/tournaments/model";
+import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
+import styles from "./HomePage.module.css";
 
-export function JoinBattle() {
+const draftKey = "wzywt:home:join-room";
+
+export function JoinBattle({ onBusyChange }: { onBusyChange: (busy: boolean) => void }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const { user, loaded } = useAuth();
   const [code, setCode] = useState("");
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<JoinRoomPreview | null>(null);
-  const [joining, setJoining] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [navigating, startTransition] = useTransition();
+  const inFlight = useRef(false);
+  const mounted = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+  const busy = working || navigating;
+  useEffect(() => { onBusyChange(busy || Boolean(preview)); }, [busy, preview, onBusyChange]);
 
-  async function handleJoin(e: React.FormEvent) {
-    e.preventDefault();
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const enterRoom = useCallback((id: number) => {
+    const prefix = /^\/m(?:\/|$)/.test(pathname) ? "/m" : "";
+    startTransition(() => router.push(prefix + "/tournaments/" + id));
+  }, [pathname, router]);
+
+  const requestRoom = useCallback(async <T extends { error?: string },>(
+    roomCode: string, request: () => Promise<ApiResult<T>>, onSuccess: (data: T) => void,
+  ) => {
+    if (!loaded || inFlight.current) return;
+    inFlight.current = true;
+    setWorking(true);
     setError("");
-    if (!code.trim()) {
-      setError("请输入房间号");
+    try {
+      if (user) {
+        const result = await request();
+        if (!mounted.current) return;
+        if (result.ok) {
+          onSuccess(result.data);
+          return;
+        }
+        if (result.status !== 401) throw new Error(result.data.error || "房间请求失败，请重试");
+      }
+      // The invite stays in this tab while authentication changes the current page.
+      try { sessionStorage.setItem(draftKey, roomCode); } catch { /* Storage may be disabled. */ }
+      const target = pathname + window.location.search + "#join-room";
+      startTransition(() => router.push(protectedPageLoginRedirect(target)));
+    } catch (cause) {
+      if (mounted.current) {
+        setPreview(null);
+        setError(cause instanceof Error ? cause.message : "网络连接失败，请重试");
+      }
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setWorking(false);
+    }
+  }, [loaded, pathname, router, user]);
+
+  const lookup = useCallback((value: string) => {
+    const roomCode = value.trim();
+    if (!ROOM_CODE_PATTERN.test(roomCode)) {
+      setError("请输入 6 位数字或字母组成的房间号");
+      input.current?.focus();
       return;
     }
-    setLoading(true);
-    const { ok, data } = await joinTournamentByCode(code.trim());
-    setLoading(false);
-    if (!ok) {
-      setError(data.error || "加入失败");
-      return;
+    void requestRoom(roomCode, () => joinTournamentByCode(roomCode), data => {
+      if (data.existing) enterRoom(data.room.id);
+      else setPreview(data);
+    });
+  }, [enterRoom, requestRoom]);
+
+  useEffect(() => {
+    if (!loaded || !user || window.location.hash !== "#join-room") return;
+    let draft: string | null = null;
+    try {
+      draft = sessionStorage.getItem(draftKey);
+      sessionStorage.removeItem(draftKey);
+    } catch { /* Manual entry also works when storage is unavailable. */ }
+    if (draft && ROOM_CODE_PATTERN.test(draft)) {
+      setCode(draft);
+      lookup(draft);
+    } else {
+      input.current?.focus();
     }
-    setPreview(data);
+  }, [loaded, lookup, user]);
+
+  function confirmJoin() {
+    if (!preview?.canJoin || busy) return;
+    const { room } = preview;
+    void requestRoom(room.code, () => joinTournament(room.id), () => enterRoom(room.id));
   }
 
-  async function confirmJoin() {
-    if (!preview) return;
-    if (preview.existing) {
-      router.push(`/tournaments/${preview.room.id}`);
-      return;
-    }
-
-    setJoining(true);
-    const { ok, data } = await joinTournament(preview.room.id);
-    setJoining(false);
-    if (!ok) {
-      setError(data.error || "加入失败");
-      setPreview(null);
-      return;
-    }
-    router.push(`/tournaments/${preview.room.id}`);
-  }
-
-  return (
-    <div style={{ width: "100%", maxWidth: 420 }}>
-      <form onSubmit={handleJoin} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        <div style={{ display: "flex", gap: 10 }}>
-          <input
-            type="text"
-            placeholder="输入 6 位房间号"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            maxLength={6}
-            style={{
-              flex: 1,
-              fontSize: 18,
-              fontWeight: 600,
-              textAlign: "center",
-              letterSpacing: "0.25em",
-              fontFamily: "monospace",
-              padding: "14px 16px",
-            }}
-          />
-          <button
-            type="submit"
-            disabled={loading}
-            className="btn-primary"
-            style={{ padding: "14px 32px", fontSize: 15, fontWeight: 600, whiteSpace: "nowrap" }}
-          >
-            {loading ? "查询中..." : "查看房间"}
-          </button>
-        </div>
-
-        {error && (
-          <div
-            style={{
-              padding: "10px 14px",
-              borderRadius: "var(--radius-sm)",
-              background: "rgba(224, 80, 80, 0.08)",
-              border: "1px solid rgba(224, 80, 80, 0.2)",
-            }}
-          >
-            <p style={{ margin: 0, fontSize: 13, fontWeight: 500, color: "var(--red)", textAlign: "center" }}>
-              {error}
-              {error === "请先登录" && (
-                <>
-                  {" — "}
-                  <Link href="/login" style={{ color: "var(--gold)", textDecoration: "underline", textUnderlineOffset: 2 }}>
-                    去登录
-                  </Link>
-                </>
-              )}
-            </p>
-          </div>
-        )}
-      </form>
-      {preview && (
-        <JoinRoomPreviewModal
-          preview={preview}
-          joining={joining}
-          onClose={() => setPreview(null)}
-          onConfirm={confirmJoin}
-        />
-      )}
-    </div>
-  );
+  return <>
+    <form id="join-room" className={styles.codeForm} onSubmit={event => {
+      event.preventDefault();
+      if (!busy && !preview) lookup(code);
+    }}>
+      <label htmlFor="entry-code">房间号</label>
+      <div className={styles.codeControls}>
+        <span aria-hidden="true">#</span>
+        <RoomCodeInput ref={input} id="entry-code" value={code} placeholder="6 位房间号"
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? "entry-code-error" : undefined}
+          onValueChange={value => { setCode(value); setError(""); }}
+          onPasteError={() => setError("请粘贴一个完整的 6 位房间号或组队邀请")} disabled={busy} />
+        <button type="submit" disabled={!loaded || busy}>进房<ArenaIcon name="arrow" width="16" height="16" /></button>
+      </div>
+      {error && <p id="entry-code-error" className={styles.codeError} role="alert">{error}</p>}
+    </form>
+    {preview && <JoinRoomPreviewModal preview={preview} joining={busy}
+      onClose={() => setPreview(null)} onConfirm={confirmJoin} />}
+  </>;
 }

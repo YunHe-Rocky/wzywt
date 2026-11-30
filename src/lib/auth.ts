@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { getSession } from "./session";
 import { prisma } from "./db";
-import { resolveAuthState } from "@/features/auth/model";
+import { resolveAuthState } from "@/core/auth-state";
 
 export type AuthErrorCode = "UNAUTHORIZED" | "BANNED";
 

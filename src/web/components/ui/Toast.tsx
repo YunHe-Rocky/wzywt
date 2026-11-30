@@ -66,9 +66,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   };
 
   const typeStyles: Record<ToastType, React.CSSProperties> = {
-    success: { background: "rgba(46,125,50,0.15)", borderColor: "rgba(46,125,50,0.4)" },
-    error: { background: "rgba(198,40,40,0.18)", borderColor: "rgba(198,40,40,0.5)" },
-    loading: { background: "rgba(168,144,104,0.12)", borderColor: "rgba(168,144,104,0.35)" },
+    success: { background: "var(--bg-card)", borderColor: "var(--green)" },
+    error: { background: "var(--bg-card)", borderColor: "var(--red)" },
+    loading: { background: "var(--bg-card)", borderColor: "var(--border-top)" },
   };
 
   const typeIconColors: Record<ToastType, string> = {
@@ -105,12 +105,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 alignItems: "center",
                 gap: 10,
                 padding: "10px 16px",
-                borderRadius: 8,
-                fontSize: 13,
+                borderRadius: "var(--radius-sm)",
+                fontSize: 15,
                 fontWeight: 600,
                 minWidth: 200,
                 maxWidth: 360,
-                backdropFilter: "blur(12px)",
+                boxShadow: "3px 3px 0 #17251f27",
                 animation: t.exiting ? "toast-out 0.2s ease-in forwards" : "toast-in 0.25s ease-out",
                 pointerEvents: "auto",
                 background: typeStyles[t.type].background,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { auditWidths, assertViewportBounds } from './viewport-bounds.mjs';
+import { auditWidths, assertViewportBounds } from '../support/viewport-bounds.mjs';
 
 // Real pages and navigation; intercept APIs to avoid touching any database.
 const base = process.env.E2E_BASE_URL || 'http://localhost:8001';

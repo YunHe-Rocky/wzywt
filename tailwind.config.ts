@@ -35,7 +35,9 @@ const config: Config = {
         lg: "8px",
       },
       fontFamily: {
-        sans: ['"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
+        sans: ["var(--font-body)"],
+        display: ["var(--font-display)"],
+        mono: ["var(--font-data)"],
       },
       animation: {
         "fade-in": "fade-in 0.3s ease-out",

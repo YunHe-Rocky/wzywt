@@ -1,13 +1,9 @@
 import { constants } from "node:fs";
 import { access, mkdir, stat } from "node:fs/promises";
-import { join, parse, resolve } from "node:path";
+import { resolveAvatarDirectory } from "./avatar-directory.mjs";
 
 export function getAvatarDirectory(): string {
-  const configured = process.env.AVATAR_DIR?.trim();
-  const mediaRoot = process.env.MEDIA_STORAGE_DIR?.trim();
-  const directory = resolve(configured || (mediaRoot ? join(mediaRoot, "avatars") : join(process.cwd(), ".cache", "avatars")));
-  if (directory === parse(directory).root) throw new Error("AVATAR_DIR cannot be a filesystem root");
-  return directory;
+  return resolveAvatarDirectory();
 }
 
 export async function ensureAvatarDirectory(): Promise<string> {

@@ -69,16 +69,38 @@
   --layer-toast: 1100;
   --layer-transition: 1200;
   /* 响应式布局：页面只通过共享 gutter 和页面壳控制宽度 */
-  --layout-gutter: clamp(16px, 3vw, 32px);
-  --layout-block: clamp(24px, 4vw, 48px);
-  --layout-bottom-clearance: calc(96px + env(safe-area-inset-bottom));
+  --layout-gutter: clamp(20px, 4vw, 64px);
+  --layout-inset-left: max(var(--layout-gutter), env(safe-area-inset-left, 0px));
+  --layout-inset-right: max(var(--layout-gutter), env(safe-area-inset-right, 0px));
+  --layout-block: 36px;
+  --layout-bottom-clearance: 36px;
   --content-narrow: 720px;
-  --content-medium: 960px;
-  --content-wide: 1200px;
+  --content-medium: 1100px;
+  --content-wide: 1280px;
+  --space-section: 44px;
+  --space-panel: clamp(16px, 3vw, 24px);
   /* 光球鼠标视差 */
   --orb-mx: 0.5;
   --orb-my: 0.5;
 
+}
+
+@media (max-width: 900px) {
+  :root {
+    --layout-gutter: 24px;
+    --layout-bottom-clearance: calc(104px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 768px) {
+  :root { --layout-block: 24px; }
+}
+
+@media (max-width: 640px) {
+  :root {
+    --layout-gutter: 18px;
+    --space-section: 32px;
+  }
 }
 
 @layer base {
@@ -154,12 +176,12 @@
   }
 
   .header-inner-alt {
-    max-width: 100%;
+    max-width: calc(var(--content-wide) + var(--layout-inset-left) + var(--layout-inset-right));
     margin: 0 auto;
     height: 100%;
     display: flex;
     align-items: center;
-    padding: 0 20px;
+    padding-inline: var(--layout-inset-left) var(--layout-inset-right);
     position: relative;
   }
 
@@ -1083,7 +1105,7 @@
   min-width: 0;
   max-width: none;
   margin: 0;
-  padding: 0 var(--layout-gutter) var(--layout-bottom-clearance);
+  padding: 0 var(--layout-inset-right) var(--layout-bottom-clearance) var(--layout-inset-left);
 }
 
 .main-content--fullscreen {
@@ -1574,15 +1596,10 @@
 
 /* ── Mobile ── */
 @media (max-width: 768px) {
-  .main-content {
-    padding: 0 max(14px, env(safe-area-inset-left)) var(--layout-bottom-clearance) max(14px, env(safe-area-inset-right));
-  }
-  .main-content--fullscreen { padding: 0; }
-  .page-shell { padding-block: 24px; }
   .card { padding: 14px; border-radius: 8px; }
   .card .section-title { font-size: 13px; margin-bottom: 14px; }
   input, select, textarea { font-size: 16px; padding: 10px 12px; max-width: 100%; box-sizing: border-box; }
-  table:not(.match-result-table):not(.tactic-resource-table):not(.monitor-table):not(.monitor-log-table) { display: block; overflow-x: auto; white-space: nowrap; -webkit-overflow-scrolling: touch; }
+  table:not(.match-result-table):not(.tactic-resource-table):not(.monitor-table):not(.monitor-log-table):not(.room-lineup) { display: block; overflow-x: auto; white-space: nowrap; -webkit-overflow-scrolling: touch; }
   .btn-primary { font-size: 14px; padding: 12px 20px; }
   h1 { font-size: 22px; }
   .border-border { border-width: 1.5px; }
@@ -1833,7 +1850,7 @@
 .consistency--fail { border-color: var(--red-alpha-15); background: var(--red-alpha-08); color: var(--red); }
 .consistency--warning { color: #a66f14; }
 .consistency--pass { color: var(--green); }
-.feature-section, .match-archive { margin-bottom: 24px; padding: clamp(16px, 3vw, 24px); border: 1px solid var(--border); border-top-color: var(--border-top); border-radius: var(--radius-lg); background: var(--bg-card-glass); box-shadow: var(--glass-shadow); }
+.feature-section, .match-archive { margin-bottom: 24px; padding: var(--space-panel); border: 1px solid var(--border); border-top-color: var(--border-top); border-radius: var(--radius-lg); background: var(--bg-card-glass); box-shadow: var(--glass-shadow); }
 .feature-heading { margin-bottom: 18px; }
 .feature-empty { min-height: 120px; display: grid; place-items: center; padding: 24px; border: 1px dashed var(--border); border-radius: var(--radius); color: var(--text-muted); text-align: center; }
 .feature-meta-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--text-muted); font-size: 12px; }
@@ -2038,7 +2055,7 @@
 .monitor-table th, .monitor-table td { min-width: 92px; padding: 12px; border-bottom: 1px solid var(--border-light); text-align: left; white-space: nowrap; }
 .monitor-table thead th { position: sticky; top: 0; z-index: 1; background: color-mix(in srgb, var(--bg-card) 96%, white); color: var(--text-secondary); font-size: 12px; }
 .monitor-table tbody tr:last-child > * { border-bottom: 0; }
-.monitor-version { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.monitor-version { font-family: var(--font-data); }
 .resource-state { display: inline-flex; min-height: 28px; align-items: center; padding: 0 9px; border-radius: 999px; background: rgba(0,0,0,.05); color: var(--text-secondary); font-weight: 800; }
 .resource-state[data-state="HOT"] { background: color-mix(in srgb, var(--green) 10%, transparent); color: var(--green-dim); }
 .resource-state[data-state="WARMING"] { background: var(--gold-alpha-08); color: var(--gold-dim); }
@@ -2076,7 +2093,7 @@
 .match-record-label, .match-section-label { color: var(--text-muted); font-size: 12px; font-weight: 750; letter-spacing: .08em; }
 .match-record-title > div { display: flex; align-items: baseline; gap: 12px; margin-top: 4px; }
 .match-record-title h1 { margin: 0; color: var(--text); font-size: clamp(25px, 3vw, 34px); line-height: 1.15; letter-spacing: -.03em; }
-.match-record-title > div > strong { color: var(--text-muted); font-size: 15px; font-variant-numeric: tabular-nums; }
+.match-record-title > div > strong { color: var(--text-muted); font-family: var(--font-data); font-size: 15px; font-variant-numeric: tabular-nums; }
 .match-record-title p { margin: 8px 0 0; color: var(--text-secondary); font-size: 13px; }
 .match-record-summary { display: grid; justify-items: end; gap: 8px; }
 .match-record-score { display: flex; align-items: center; gap: 14px; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -2203,6 +2220,10 @@
 .combat-wall h2 small { font-size: 12px; color: var(--text-muted); font-weight: 400; }
 .combat-card-cover { text-decoration: none; color: var(--text); }
 .combat-card-body h3 a { color: inherit; text-decoration: none; }
+@media (max-width: 900px) {
+  .combat-card-body h3 { margin-block: 4px; }
+  .combat-card-body h3 a { display: flex; align-items: center; min-height: 44px; }
+}
 .combat-player-status { padding: 12px 16px; color: #eee; font-size: 13px; }
 .combat-player-status button { margin-top: 12px; }
 .combat-wall .feature-empty .btn-primary { display: inline-flex; margin-top: 16px; }

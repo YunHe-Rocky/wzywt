@@ -1,7 +1,10 @@
 import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
+import { mkdirSync } from "node:fs";
 
-const screenshot = fileURLToPath(new URL("./mobile-background.png", import.meta.url));
+const output = new URL("../../.cache/test-results/", import.meta.url);
+mkdirSync(output, { recursive: true });
+const screenshot = fileURLToPath(new URL("mobile-background.png", output));
 const largeAvatar = fileURLToPath(new URL("../../public/heroes/skins/534/2.jpg", import.meta.url));
 const browser = await chromium.launch({
   headless: true,

@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useParams, usePathname } from "next/navigation";
+import { CLASS_LABELS, HERO_STAT_PROFILES, ROLE_LABELS, calcFinalStats, type HeroBaseStats, type HeroGrowth, type HeroMeta } from "@/core/game";
 import { useHero } from "@/features/heroes/client";
+import { getHero } from "@/features/heroes/client/api";
 import { createHeroImageCandidates } from "@/features/heroes/model";
 
 interface Skill {
@@ -32,10 +35,63 @@ interface Hero {
   mingge?: boolean;
   minggeName?: string | null;
   minggeRelatedId?: number | null;
+  heroType?: number;
+  baseJson?: Partial<HeroBaseStats & HeroGrowth> | null;
 }
 
-import { ROLE_LABELS, HERO_STAT_PROFILES, calcFinalStats, STAT_LONG_LABELS } from "@/core/game";
-import { getHero } from "@/features/heroes/client/api";
+const statRows = [
+  ["hp", "最大生命", "hpPerLv"], ["mp", "最大法力", "mpPerLv"],
+  ["atk", "物理攻击", "atkPerLv"], ["ap", "法术攻击", "apPerLv"],
+  ["def", "物理防御", "defPerLv"], ["mdef", "法术防御", "mdefPerLv"],
+  ["atkSpeed", "攻击速度", "atkSpeedPerLv"], ["moveSpeed", "移动速度", null],
+] as const;
+const statNumber = new Intl.NumberFormat("zh-CN", { useGrouping: false, maximumFractionDigits: 2 });
+
+function HeroStatPreview({ baseJson, heroType }: Pick<Hero, "baseJson" | "heroType">) {
+  const [level, setLevel] = useState(15);
+  const classId = heroType && HERO_STAT_PROFILES[heroType] ? heroType : 1;
+  const reference = HERO_STAT_PROFILES[classId];
+  const values = { ...reference.base, ...reference.growth };
+  let usesFallback = false;
+  let matchesReference = true;
+  for (const key of Object.keys(values) as (keyof typeof values)[]) {
+    const recorded = baseJson?.[key];
+    if (typeof recorded === "number" && Number.isFinite(recorded)) {
+      if (key !== "critRate" && recorded !== values[key]) matchesReference = false;
+      values[key] = recorded;
+    } else if (key !== "critRate") {
+      usesFallback = true;
+    }
+  }
+  const classReference = CLASS_LABELS[classId] + "职业参考值";
+  const baseline = calcFinalStats(values, values, 1, []);
+  const current = calcFinalStats(values, values, level, []);
+  return <section className="atlas-attributes" aria-labelledby="hero-stat-title">
+    <h2 id="hero-stat-title">基础属性</h2>
+    <div className="hero-stat-level">
+      <label htmlFor="hero-stat-level">预览等级</label>
+      <input id="hero-stat-level" type="range" min={1} max={15} step={1} value={level}
+        aria-valuetext={level + " 级"} onChange={event => setLevel(event.currentTarget.valueAsNumber)} />
+      <output htmlFor="hero-stat-level">{level} 级</output>
+    </div>
+    {(usesFallback || matchesReference) && <p className="hero-stat-source">
+      {usesFallback ? `未收录的属性使用${classReference}。` : `当前属性与${classReference}一致。`}
+    </p>}
+    <dl className="hero-stat-grid">
+      {statRows.map(([key, label, growthKey]) => {
+        const unit = key === "atkSpeed" ? "%" : "";
+        const growth = growthKey ? values[growthKey] : 0;
+        return <div className="hero-stat-row" key={key}>
+          <dt>{label}</dt>
+          <dd className="hero-stat-values">
+            <strong>{statNumber.format(current[key])}{unit}</strong>
+            <small>1 级 {statNumber.format(baseline[key])}{unit} · 每级 {growth > 0 && "+"}{statNumber.format(growth)}{unit}</small>
+          </dd>
+        </div>;
+      })}
+    </dl>
+  </section>;
+}
 
 function getSkinCandidates(hero: Hero, skin: HeroSkin): string[] {
   const heroId = hero.heroId;
@@ -80,7 +136,7 @@ function SkinThumbnail({ hero, skin }: { hero: Hero; skin: HeroSkin }) {
 
 export function HeroDetailView() {
   const params = useParams();
-  const router = useRouter();
+  const prefix = usePathname().startsWith("/m/") ? "/m" : "";
   const heroId = params.id as string;
   const [minggeHero, setMinggeHero] = useState<Hero | null>(null);
   const [activeForm, setActiveForm] = useState<"base" | "mingge">("base");
@@ -93,13 +149,13 @@ export function HeroDetailView() {
   const displayHero = activeForm === "mingge" && minggeHero ? minggeHero : hero;
   const displayStorageKey = displayHero ? `hero_skin_${(displayHero as Hero).heroId}` : storageKey;
 
-  const displaySkins = (() => {
+  const skinJson = (displayHero as Hero | null)?.skinsJson ?? (displayHero as { meta?: HeroMeta } | null)?.meta?.skinsJson;
+  const displaySkins = useMemo((): HeroSkin[] => {
     try {
-      return JSON.parse((displayHero as Hero | null)?.skinsJson || "[]") as HeroSkin[];
-    } catch {
-      return [];
-    }
-  })();
+      const skins: unknown = JSON.parse(skinJson || "[]");
+      return Array.isArray(skins) ? skins : [];
+    } catch { return []; }
+  }, [skinJson]);
   const selectedSkin = displaySkins.find((skin) => skin.index === selectedIndex)
     ?? { name: displayHero?.name ?? "", index: selectedIndex };
   const displayHeroId = (displayHero as Hero | null)?.heroId;
@@ -121,32 +177,32 @@ export function HeroDetailView() {
   useEffect(() => {
     setImageCandidateIndex(0);
     setImgFailed(false);
-    localStorage.setItem(displayStorageKey, String(selectedIndex));
-  }, [selectedIndex, displayStorageKey, displayHeroId]);
+  }, [selectedIndex, displayHeroId]);
 
-  // 切换命格形态时重置皮肤
   useEffect(() => {
-    setSelectedIndex(1);
-    setImgFailed(false);
-  }, [activeForm]);
-
-  // Load mingge related hero and initial skin
-  useEffect(() => {
-    if (!hero) return;
-    setActiveForm("base");
-    if (hero.meta?.mingge?.relatedId) {
-      getHero<Hero>(hero.meta.mingge.relatedId)
-        .then(({ data }) => { if (!data.error) setMinggeHero(data); })
-        .catch(() => {});
-    }
+    const fallback = displaySkins[0]?.index ?? 1;
     try {
-      const skins: HeroSkin[] = JSON.parse(hero.meta?.skinsJson || "[]");
-      const stored = parseInt(localStorage.getItem(storageKey) || "") || 1;
-      if (skins.length > 0 && !skins.find((s) => s.index === stored)) {
-        setSelectedIndex(skins[0].index);
-      }
-    } catch {}
-  }, [hero, storageKey]);
+      const saved = Number(localStorage.getItem(displayStorageKey));
+      setSelectedIndex(displaySkins.some(skin => skin.index === saved) ? saved : fallback);
+    } catch { setSelectedIndex(fallback); }
+  }, [displayStorageKey, displaySkins]);
+
+  function chooseSkin(index: number) {
+    setSelectedIndex(index);
+    try { localStorage.setItem(displayStorageKey, String(index)); } catch { /* Browser storage is optional. */ }
+  }
+
+  const alternateId = hero?.meta?.mingge?.relatedId ?? (hero as Hero | null)?.minggeRelatedId;
+  useEffect(() => {
+    setActiveForm("base");
+    setMinggeHero(null);
+    if (!alternateId) return;
+    const controller = new AbortController();
+    void getHero<Hero>(alternateId, controller.signal)
+      .then(({ ok, data }) => { if (!controller.signal.aborted && ok) setMinggeHero(data); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [heroId, alternateId]);
 
   // SSE: auto-refresh when hero data changes
   useEffect(() => {
@@ -162,266 +218,40 @@ export function HeroDetailView() {
     return () => es.close();
   }, [heroId, refetch]);
 
-  if (loading) {
-    return (
-      <div className="hero-detail page-shell page-shell--narrow">
-        <div className="skeleton" style={{ height: 300 }} />
-      </div>
-    );
-  }
-
-  if (!hero) {
-    return (
-      <div className="page-shell page-shell--narrow" style={{ textAlign: "center" }}>
-        <p style={{ color: "var(--text-secondary)", fontSize: 16 }}>英雄不存在</p>
-        <button onClick={() => router.push("/heroes")} className="btn-ghost" style={{ marginTop: 16 }}>
-          返回图鉴
-        </button>
-      </div>
-    );
-  }
+  if (loading || !hero) return <div className="page-shell page-shell--medium press-directory">
+    <Link className="press-link" href={prefix + "/heroes"}>← 返回英雄图鉴</Link>
+    <p className="press-message" role="status">{loading ? "正在读取英雄…" : "英雄不存在"}</p>
+  </div>;
 
   const skillLabels = ["被动", "一技能", "二技能", "三技能"];
+  const detail = (displayHero || hero) as Hero & { meta?: HeroMeta };
+  const base = hero as typeof hero & Partial<Hero>;
+  const role = detail.roleType || detail.meta?.roleType || "";
+  const hasAlternate = Boolean(base.minggeRelatedId || base.meta?.mingge?.relatedId);
 
-  return (
-    <div className="hero-detail page-shell page-shell--narrow">
-      {/* Back link */}
-      <button
-        onClick={() => router.push("/heroes")}
-        className="btn-subtle"
-        style={{ marginBottom: 24, fontSize: 13 }}
-      >
-        ← 返回图鉴
-      </button>
-
-      {/* Hero header */}
-      <div className="hero-header" style={{ display: "flex", gap: 28, marginBottom: 32, alignItems: "flex-start" }}>
-        {/* Image */}
-        <div style={{ flexShrink: 0 }}>
-          <div
-            style={{
-              width: 200,
-              height: 280,
-              borderRadius: "var(--radius)",
-              overflow: "hidden",
-              background: "var(--bg-card)",
-              border: "1px solid var(--border)",
-            }}
-          >
-            {imgFailed ? (
-              <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: 14 }}>
-                {hero.name[0]}
-              </div>
-            ) : (
-              <img
-                src={currentImageUrl}
-                alt={hero.name}
-                style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                onError={handleImgError}
-              />
-            )}
-        </div>
-
-        {/* Skin selector */}
-        {(() => {
-          try {
-            const skins: HeroSkin[] = JSON.parse((displayHero as any)?.skinsJson || (hero as any)?.skinsJson || "[]");
-            if (skins.length <= 1) return null;
-            return (
-              <div style={{ marginTop: 10 }}>
-                <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 6 }}>皮肤</div>
-                <div style={{ display: "flex", gap: 4, flexWrap: "wrap", maxWidth: 200 }}>
-                  {skins.map((s) => (
-                    <button
-                      key={s.index}
-                      onClick={() => setSelectedIndex(s.index)}
-                      title={s.name}
-                      style={{
-                        width: 36, height: 48, borderRadius: 4, overflow: "hidden", cursor: "pointer",
-                        border: selectedIndex === s.index ? "2px solid var(--gold)" : "2px solid var(--border)",
-                        background: "var(--bg-hover)", padding: 0, transition: "border-color 0.15s",
-                      }}
-                    >
-                      <SkinThumbnail hero={displayHero as Hero} skin={s} />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            );
-          } catch { return null; }
-        })()}
+  return <div className="hero-detail page-shell page-shell--medium press-directory atlas-hero-detail">
+    <Link className="press-link" href={prefix + "/heroes"}>← 返回英雄图鉴</Link>
+    <header className="atlas-hero-head">
+      <div className="atlas-hero-image">{imgFailed ? <span>{detail.name[0]}</span> :
+        <img src={currentImageUrl} alt={detail.name} onError={handleImgError} />}</div>
+      <div className="atlas-hero-bio">
+        <span>{ROLE_LABELS[role] || role || "英雄档案"}</span>
+        <h1>{detail.name}</h1><p>{detail.title || detail.meta?.title}</p>
+        {hasAlternate && <div className="atlas-forms" aria-label="英雄形态">
+          <button type="button" aria-pressed={activeForm === "base"} onClick={() => setActiveForm("base")}>本命 · {hero.name}</button>
+          <button type="button" aria-pressed={activeForm === "mingge"} onClick={() => setActiveForm("mingge")}>命格 · {minggeHero?.name || base.minggeName || base.meta?.mingge?.name}</button>
+        </div>}
+        {displaySkins.length > 1 && <div className="atlas-skins" aria-label="皮肤"><span>皮肤</span><div>{displaySkins.map((skin: HeroSkin) =>
+          <button key={skin.index} type="button" aria-pressed={selectedIndex === skin.index} aria-label={skin.name} title={skin.name} onClick={() => chooseSkin(skin.index)}><SkinThumbnail hero={detail} skin={skin} /></button>)}</div></div>}
       </div>
+    </header>
 
-        {/* Info */}
-        <div style={{ flex: 1, paddingTop: 4 }}>
-          {/* 命格切换标签 */}
-          {(hero as any)?.mingge && (hero as any).minggeRelatedId && (
-            <div style={{ display: "flex", gap: 0, marginBottom: 12 }}>
-              <button onClick={() => setActiveForm("base")} style={{
-                padding: "6px 16px", fontSize: 13, fontWeight: activeForm === "base" ? 700 : 500,
-                border: activeForm === "base" ? "2px solid var(--gold)" : "2px solid var(--border)",
-                borderRight: "none", borderRadius: "var(--radius-sm) 0 0 var(--radius-sm)",
-                background: activeForm === "base" ? "var(--gold-alpha-08)" : "var(--bg-input)",
-                color: activeForm === "base" ? "var(--gold)" : "var(--text-muted)",
-                cursor: "pointer", transition: "all 0.15s",
-              }}>本命 · {hero.name}</button>
-              <button onClick={() => setActiveForm("mingge")} style={{
-                padding: "6px 16px", fontSize: 13, fontWeight: activeForm === "mingge" ? 700 : 500,
-                border: activeForm === "mingge" ? "2px solid var(--gold)" : "2px solid var(--border)",
-                borderRadius: "0 var(--radius-sm) var(--radius-sm) 0",
-                background: activeForm === "mingge" ? "var(--gold-alpha-08)" : "var(--bg-input)",
-                color: activeForm === "mingge" ? "var(--gold)" : "var(--text-muted)",
-                cursor: "pointer", transition: "all 0.15s",
-              }}>命格 · {minggeHero?.name || (hero as any).minggeName || "?"}</button>
-            </div>
-          )}
-          <h1 style={{ fontSize: 28, fontWeight: 700, color: "var(--text)", margin: "0 0 4px" }}>
-            {displayHero?.name}
-          </h1>
-          <p style={{ fontSize: 15, color: "var(--text-secondary)", margin: "0 0 12px" }}>
-            {(displayHero as any)?.title}
-          </p>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <span
-              className="badge badge-gold"
-              style={{ fontSize: 13, padding: "4px 12px" }}
-            >
-              {ROLE_LABELS[(displayHero as any)?.roleType || ""] || (displayHero as any)?.roleType}
-            </span>
-            {(hero as any)?.mingge && (
-              <span style={{
-                display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 12px", borderRadius: "var(--radius-sm)",
-                fontSize: 13, fontWeight: 700,
-                background: "linear-gradient(135deg, rgba(232,170,60,0.15), rgba(232,170,60,0.05))",
-                color: "#e8aa3c",
-                border: "1px solid rgba(232,170,60,0.25)",
-              }}>
-                {activeForm === "mingge" ? "命格形态" : "拥有命格"}
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
+    <HeroStatPreview baseJson={detail.baseJson} heroType={detail.heroType || detail.meta?.heroType} />
 
-      {/* Base Stats */}
-      {(() => {
-        const baseJson = (displayHero || hero as any)?.baseJson;
-        const profile = baseJson
-          ? { base: baseJson, growth: { hpPerLv: baseJson.hpPerLv || 0, mpPerLv: baseJson.mpPerLv || 0, atkPerLv: baseJson.atkPerLv || 0, apPerLv: baseJson.apPerLv || 0, defPerLv: baseJson.defPerLv || 0, mdefPerLv: baseJson.mdefPerLv || 0, atkSpeedPerLv: baseJson.atkSpeedPerLv || 0 } }
-          : HERO_STAT_PROFILES[(displayHero as any)?.heroType || (hero as any)?.heroType || 1];
-        if (!profile) return null;
-        const lv1 = calcFinalStats(profile.base, profile.growth, 1, []);
-        const lv15 = calcFinalStats(profile.base, profile.growth, 15, []);
-        const stats: [string, number, number, string, string][] = [
-          ["最大生命", Math.round(lv1.hp), Math.round(lv15.hp), "#44cc88", "生命值"],
-          ["最大法力", Math.round(lv1.mp), Math.round(lv15.mp), "#4488cc", "法力值"],
-          ["物理攻击", Math.round(lv1.atk), Math.round(lv15.atk), "#e05555", "攻击力"],
-          ["法术攻击", Math.round(lv1.ap), Math.round(lv15.ap), "#aa55cc", "法术强度"],
-          ["物理防御", Math.round(lv1.def), Math.round(lv15.def), "#ddaa33", "护甲"],
-          ["法术防御", Math.round(lv1.mdef), Math.round(lv15.mdef), "#5588cc", "魔抗"],
-          ["攻击速度", Math.round(lv1.atkSpeed * 10) / 10, Math.round(lv15.atkSpeed * 10) / 10, "#cc8833", "%"],
-          ["移动速度", lv1.moveSpeed, lv15.moveSpeed, "#66aacc", ""],
-        ];
-        return (
-          <>
-            <h2 style={{ fontSize: 18, fontWeight: 600, color: "var(--text)", margin: "0 0 16px" }}>
-              基础属性
-            </h2>
-            <div className="card" style={{ padding: "16px 20px", marginBottom: 28 }}>
-              <div className="hero-stat-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 24px" }}>
-                {stats.map(([label, v1, v15, color, unit]) => {
-                  const rawGrowth = (v15 - v1) / 14;
-                  const growth = rawGrowth % 1 === 0 ? Math.round(rawGrowth) : Math.round(rawGrowth * 10) / 10;
-                  return (
-                    <div className="hero-stat-row" key={label} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "4px 0", borderBottom: "1px solid var(--border)", fontSize: 13 }}>
-                      <span style={{ color: "var(--text-secondary)", whiteSpace: "nowrap" }}>{label}</span>
-                      <span className="hero-stat-values">
-                        <span style={{ color, fontWeight: 600 }}>{v1}{unit}</span>
-                        <span style={{ color: "var(--text-muted)", fontSize: 10, margin: "0 3px" }}>→</span>
-                        <span style={{ color: "var(--gold)", fontWeight: 700 }}>{v15}{unit}</span>
-                        <span style={{ color: "var(--text-muted)", fontSize: 10, marginLeft: 6 }}>+{growth}/级</span>
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </>
-        );
-      })()}
-
-      {/* Skills */}
-      <h2 style={{ fontSize: 18, fontWeight: 600, color: "var(--text)", margin: "0 0 16px" }}>
-        技能介绍
-      </h2>
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        {(displayHero || hero)?.skills.map((skill) => (
-          <div
-            key={skill.skillIndex ?? skill.name}
-            className="card"
-            style={{ padding: "16px 20px", borderLeft: "3px solid var(--gold)" }}
-          >
-            <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 6 }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: "var(--gold)" }}>
-                {skillLabels[skill.skillIndex ?? 0] || skill.name}
-              </span>
-              <span style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>
-                {skill.name}
-              </span>
-              {(skill.cd || skill.cost) && (
-                <span style={{ fontSize: 12, color: "var(--text-muted)", marginLeft: "auto" }}>
-                  {skill.cd && `CD: ${skill.cd}`}
-                  {skill.cd && skill.cost && " · "}
-                  {skill.cost && `消耗: ${skill.cost}`}
-                </span>
-              )}
-            </div>
-            <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0, lineHeight: 1.6 }}>
-              {skill.desc}
-            </p>
-          </div>
-        ))}
-      </div>
-
-      <style jsx>{`
-        @media (max-width: 480px) {
-          .hero-detail {
-            padding: 24px 16px !important;
-          }
-          .hero-header {
-            flex-direction: column !important;
-            gap: 16px !important;
-            align-items: center !important;
-          }
-          .hero-stat-grid {
-            grid-template-columns: minmax(0, 1fr) !important;
-            gap: 0 !important;
-          }
-          .hero-stat-row {
-            min-width: 0;
-            gap: 16px;
-          }
-          .hero-stat-values {
-            display: inline-flex;
-            min-width: 0;
-            align-items: baseline;
-            justify-content: flex-end;
-            white-space: nowrap;
-            font-variant-numeric: tabular-nums;
-          }
-        }
-        @media (max-width: 360px) {
-          .hero-stat-row {
-            align-items: flex-start !important;
-            flex-direction: column;
-            gap: 2px;
-          }
-          .hero-stat-values {
-            align-self: stretch;
-            justify-content: flex-start;
-          }
-        }
-      `}</style>
-    </div>
-  );
+    <h2>技能介绍</h2>
+    <div className="atlas-skill-list">{detail.skills.map(skill => <article className="atlas-skill" key={skill.skillIndex ?? skill.name}>
+      <span>{skillLabels[skill.skillIndex ?? 0] || "技能"}</span>
+      <div><h3>{skill.name}</h3>{(skill.cd || skill.cost) && <small>{[skill.cd && `冷却 ${skill.cd}`, skill.cost && `消耗 ${skill.cost}`].filter(Boolean).join(" · ")}</small>}<p>{skill.desc}</p></div>
+    </article>)}</div>
+  </div>;
 }

@@ -6,11 +6,6 @@ import { useToast } from "@/web/components/ui/Toast";
 import { FeaturePortal } from "@/web/components/ui/FeaturePortal";
 import { deleteAccount, getCurrentUser } from "@/features/auth/client/api";
 
-const inputStyle: React.CSSProperties = {
-  width: "100%", minHeight: 44, padding: "10px 12px", borderRadius: 6,
-  border: "1px solid var(--red-alpha-15)", background: "var(--bg-input)",
-  color: "var(--text)", fontSize: 16, boxSizing: "border-box",
-};
 
 export function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [confirmText, setConfirmText] = useState("");
@@ -108,104 +103,27 @@ export function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: 
 
   return (
     <FeaturePortal>
-      <>
       <div onMouseDown={closeDialog} className="modal-backdrop" aria-hidden="true" />
-      <div ref={dialogRef} className="modal-card" role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={`${descriptionId}${error ? ` ${errorId}` : ""}`} aria-busy={loading} style={{ borderColor: "var(--red-alpha-08)", boxShadow: "0 8px 40px rgba(0,0,0,0.35)" }}>
-        <div style={{
-          position: "absolute", top: -40, left: "50%", transform: "translateX(-50%)",
-          width: 160, height: 60,
-          background: "radial-gradient(ellipse, var(--red-alpha-06), transparent)",
-          pointerEvents: "none",
-        }} />
-
-        <h2 id={titleId} style={{
-          fontSize: 18, fontWeight: 700, color: "var(--red)",
-          textAlign: "center", margin: "0 0 6px",
-        }}>
-          注销账号
-        </h2>
-        <p id={descriptionId} style={{
-          fontSize: 12, color: "var(--text-muted)", textAlign: "center",
-          marginBottom: 18, lineHeight: 1.6,
-        }}>
-          此操作<strong style={{ color: "var(--red)" }}>不可撤销</strong>，全部数据将被永久删除
-        </p>
-
-        <div style={{
-          background: "var(--red-alpha-04)", border: "1px solid var(--red-alpha-08)",
-          borderRadius: 6, padding: "8px 12px", marginBottom: 18,
-          fontSize: 10, color: "var(--text-muted)", lineHeight: 1.6,
-        }}>
-          将删除：账号 · 密码 · 安全问题 · 分路偏好 · 段位 · 英雄战力 · 赛事记录 · 管理权限
+      <div ref={dialogRef} className="modal-card account-security-dialog account-danger-dialog" role="alertdialog" aria-modal="true"
+        aria-labelledby={titleId} aria-describedby={`${descriptionId}${error ? ` ${errorId}` : ""}`} aria-busy={loading}>
+        <h2 id={titleId}>注销账号</h2>
+        <p id={descriptionId}>此操作<strong>不可撤销</strong>，全部数据将被永久删除</p>
+        <p className="account-danger-details">将删除：账号 · 密码 · 安全问题 · 分路偏好 · 段位 · 英雄战力 · 赛事记录 · 管理权限</p>
+        <label htmlFor={confirmInputId} className="account-label">输入 <code>DELETE</code> 确认删除</label>
+        <input ref={confirmInputRef} id={confirmInputId} className="account-input" type="text" inputMode="text" autoComplete="off"
+          placeholder="DELETE" value={confirmText} onChange={event => setConfirmText(event.target.value)} />
+        <label htmlFor={answerInputId} className="account-label">验证安全问题</label>
+        {question ? <dl className="account-question"><dt>安全问题</dt><dd>{question}</dd></dl>
+          : <p className="account-note">加载安全问题中...</p>}
+        <input id={answerInputId} className="account-input" type="text" placeholder="安全答案" autoComplete="off"
+          value={answer} onChange={event => setAnswer(event.target.value)} />
+        {error && <p id={errorId} role="alert" className="account-error">{error}</p>}
+        <p className="account-note">输入 DELETE 和安全答案后可确认注销。</p>
+        <div className="account-dialog-actions">
+          <button type="button" onClick={closeDialog} disabled={loading} className="btn-subtle">取消</button>
+          <button type="button" onClick={() => void doDelete()} disabled={!canDelete || loading} className="btn-danger">{loading ? "注销中…" : "确认注销"}</button>
         </div>
-
-        {/* Step 1: DELETE confirm */}
-        <div style={{ marginBottom: 12 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-            <span style={{
-              width: 18, height: 18, borderRadius: "50%", background: "var(--red)",
-              color: "#fff", fontSize: 10, fontWeight: 700,
-              display: "inline-flex", alignItems: "center", justifyContent: "center",
-              flexShrink: 0,
-            }}>1</span>
-            <label htmlFor={confirmInputId} style={{ fontSize: 12, fontWeight: 600, color: "var(--text)" }}>
-              输入 <code style={{
-                background: "var(--red-alpha-08)", padding: "1px 4px",
-                borderRadius: 3, fontSize: 11, color: "var(--red)",
-              }}>DELETE</code> 确认删除
-            </label>
-          </div>
-          <input ref={confirmInputRef} id={confirmInputId} type="text" inputMode="text" autoComplete="off" placeholder="DELETE" value={confirmText}
-            onChange={(e) => setConfirmText(e.target.value)} style={inputStyle} />
-        </div>
-
-        {/* Step 2: Security question */}
-        <div style={{ marginBottom: 20 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-            <span style={{
-              width: 18, height: 18, borderRadius: "50%", background: "var(--red)",
-              color: "#fff", fontSize: 10, fontWeight: 700,
-              display: "inline-flex", alignItems: "center", justifyContent: "center",
-              flexShrink: 0,
-            }}>2</span>
-            <label htmlFor={answerInputId} style={{ fontSize: 12, fontWeight: 600, color: "var(--text)" }}>验证安全问题</label>
-          </div>
-          {question ? (
-            <div style={{
-              background: "var(--red-alpha-04)", border: "1px solid var(--red-alpha-08)",
-              borderRadius: 6, padding: "10px 12px", marginBottom: 8,
-            }}>
-              <span style={{ fontSize: 10, color: "var(--text-muted)", display: "block", marginBottom: 2 }}>安全问题</span>
-              <span style={{ fontSize: 12, color: "var(--text)" }}>{question}</span>
-            </div>
-          ) : (
-            <p style={{ fontSize: 11, color: "var(--text-muted)", margin: "4px 0 8px" }}>加载安全问题中...</p>
-          )}
-          <input id={answerInputId} type="text" placeholder="安全答案" autoComplete="off" value={answer}
-            onChange={(e) => setAnswer(e.target.value)} style={inputStyle} />
-        </div>
-
-        {error && (
-          <p id={errorId} role="alert" style={{
-            fontSize: 12, color: "var(--red)", textAlign: "center",
-            marginBottom: 12, padding: "8px 12px",
-            background: "var(--red-alpha-06)", borderRadius: 6,
-          }}>{error}</p>
-        )}
-
-        <div style={{ display: "flex", gap: 10 }}>
-          <button type="button" onClick={closeDialog} disabled={loading} className="btn-subtle" style={{ flex: 1 }}>取消</button>
-          <button type="button" onClick={() => void doDelete()} disabled={!canDelete || loading} className="btn-danger" style={{ flex: 1 }}>{loading ? "注销中…" : "确认注销"}</button>
-        </div>
-
-        <p style={{
-          textAlign: "center", marginTop: 10, marginBottom: 0,
-          fontSize: 11, color: "var(--text-muted)",
-        }}>
-          完成①②步后按钮自动激活
-        </p>
       </div>
-      </>
     </FeaturePortal>
   );
 }

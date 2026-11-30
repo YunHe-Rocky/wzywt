@@ -34,6 +34,7 @@ COPY --from=build --chown=node:node /app/data ./data
 COPY --from=build --chown=node:node /app/src ./src
 COPY --from=build --chown=node:node /app/prisma ./prisma
 COPY --from=build --chown=node:node /app/scripts ./scripts
+COPY --from=build --chown=node:node /app/config ./config
 COPY --from=build --chown=node:node /app/docker ./docker
 COPY --from=build --chown=node:node /app/package.json /app/package-lock.json /app/tsconfig.json /app/next.config.js ./
 RUN mkdir -p data/media public/heroes/images public/heroes/skins \

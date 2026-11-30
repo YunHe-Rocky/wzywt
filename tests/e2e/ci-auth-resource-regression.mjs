@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { PrismaClient } from "@prisma/client";
 import { request } from "playwright";
-import { launchBrowser, selectedProfiles } from "./browser-profiles.mjs";
+import { launchBrowser, selectedProfiles } from "../support/browser-profiles.mjs";
 
 const baseUrl = process.env.E2E_BASE_URL || "https://localhost:8443";
 const password = "Ci-browser-2026!";
@@ -89,6 +89,7 @@ try {
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.locator("h1").waitFor();
   await page.getByRole("link", { name: "登录" }).waitFor();
+  if (profile.prefix === "/m") await page.getByRole("button", { name: "消息", exact: true }).click();
   await assert.doesNotReject(async () => {
     await page.getByRole("heading", { name: "演武公告", exact: true }).waitFor();
   });

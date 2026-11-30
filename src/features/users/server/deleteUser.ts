@@ -47,6 +47,11 @@ export async function deleteUserAndOwnedTournamentsInTransaction(
   if (user.role === "admin") throw new ServiceError("BUSINESS_VALIDATION_FAILED", "管理员账户不能从个人入口注销，请先由另一管理员完成权限交接");
   const ownedCount = await tx.tournamentAdmin.count({ where: { userId, role: "owner" } });
   if (ownedCount > 0) throw new ServiceError("BUSINESS_VALIDATION_FAILED", "请先转交或主动删除自己创建的房间，再注销账户");
+  const awaitingArchive = await tx.tournamentPlayer.findFirst({
+    where: { userId, isSpectator: false, tournament: { splitResult: { not: Prisma.DbNull }, matches: { none: {} } } },
+    select: { tournament: { select: { name: true } } },
+  });
+  if (awaitingArchive) throw new ServiceError("CONFLICT", `请先联系房主为「${awaitingArchive.tournament.name}」创建比赛档案，再注销账户`);
 
   const preserveHistory = await hasHistoricalReferences(tx, userId);
   await removeMutableAccountData(tx, userId);

@@ -45,36 +45,38 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r services/ocr/requirements-http.txt httpx==0.28.1
+      - run: npm run test:ocr
+      - run: npm run test:ocr:contract
+        env:
+          OCR_TEST_PYTHON: python
       - run: npx prisma generate
       - run: npx prisma validate
       - run: npx prisma migrate deploy
-      - run: npm run check:shell-eol
-      - run: bash -n scripts/*.sh
-      - run: node --check scripts/check-shell-line-endings.mjs && node --check scripts/deploy-env.mjs && node --check scripts/inspect-deploy-host.mjs && node --check scripts/inspect-runtime-services.mjs && node --check scripts/run-deploy-tests.mjs && node --check scripts/verify-deploy-state.mjs && node --check scripts/media-manifest.mjs
-      - run: npm run test:deploy
-      - run: npm run check:architecture
-      - run: npm run test:docs
-      - run: npm run typecheck
-      - run: npm run test:core
-      - run: npm run test:crawler
-      - run: npm run test:hero-assets
-      - run: npm run test:compose
-      - run: npm run test:split-worker
-      - run: npm run test:entry
-      - run: npm run test:markdown
-      - run: npm run test:next-stage
-      - run: npm run test:connections
-      - run: npm run test:combat-video
+      - run: rg --files scripts tests -g '*.sh' -0 | xargs -0 -n1 bash -n
+      - run: node --check scripts/quality/check-shell-line-endings.mjs && node --check scripts/deployment/deploy-env.mjs && node --check scripts/deployment/inspect-deploy-host.mjs && node --check scripts/deployment/inspect-runtime-services.mjs && node --check tests/deployment/run-deploy-tests.mjs && node --check scripts/deployment/verify-deploy-state.mjs && node --check scripts/maintenance/media-manifest.mjs
+      - name: Shared local and CI checks
+        run: npm run check
       - run: npm run test:integration
+      - run: npm run test:integration:empty-tournament
       - run: npm run lint
+      - name: Real development startup and anonymous HTTP routes
+        run: npm run test:e2e:startup -- development
       - run: npm run build
+      - name: Production HTTP and public HTTPS configuration startup
+        run: |
+          npm run test:e2e:startup -- production-local
+          npm run test:e2e:startup -- production-public
       - run: npx playwright install --with-deps chromium webkit
-      - name: Tournament error and split status regression (desktop and 320px mobile)
+      - name: Tournament roster and match submission browser regressions
         env:
           DEPLOY_ENVIRONMENT: local
           PUBLIC_ORIGIN: http://localhost:8001
         run: |
-          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 8001 > /tmp/wzywt-boundaries.log 2>&1 &
+          node scripts/runtime/web-server.mjs --hostname 127.0.0.1 --port 8001 > /tmp/wzywt-boundaries.log 2>&1 &
           boundary_pid=$!
           trap 'kill "$boundary_pid" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 30); do
@@ -82,6 +84,11 @@ jobs:
             sleep 1
           done
           npm run test:e2e:tournament-boundaries
+          npm run test:e2e:tournament-lobby
+          npm run test:e2e:public-editorial
+          node tests/e2e/arena-glass.mjs
+          node tests/e2e/ocr-feedback-regression.mjs
+          npm run test:e2e:participation-rate
       - name: Combat feed and admin browser regression
         run: npm run test:e2e:combat-admin
       - name: Install isolated HTTPS proxy dependency
@@ -104,11 +111,13 @@ jobs:
       - name: Generate isolated container configuration
         run: |
           node scripts/compose.mjs init
-          node -e "const fs=require('node:fs');const p='.env.docker';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace(/^APP_RELEASE_ID=.*$/m,'APP_RELEASE_ID=ci-'+process.env.GITHUB_SHA))"
+          node -e "const fs=require('node:fs');const p='.env';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace(/^APP_RELEASE_ID=.*$/m,'APP_RELEASE_ID=ci-'+process.env.GITHUB_SHA),{mode:0o600})"
       - name: Validate Compose including optional OCR and OSS storage
-        run: node scripts/test-compose-model.mjs
-      - name: Build, back up, migrate and verify desktop/mobile entry
-        run: node scripts/compose.mjs up
+        run: node tests/deployment/test-compose-model.mjs
+      - name: Start the stack directly with native Compose and the shared environment file
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Back up and verify the same stack through the optional Node manager
+        run: node scripts/compose.mjs backup
       - name: Verify newly downloaded shared images without restarting Web
         run: |
           cron_id=$(docker ps --filter label=com.docker.compose.project=wzywt --filter label=com.docker.compose.service=cron --format '{{.ID}}')
@@ -125,7 +134,7 @@ jobs:
       - name: Stop isolated stack
         if: always()
         run: |
-          if [ -f .env.docker ]; then
+          if [ -f .env ]; then
             node scripts/compose.mjs down
           fi
   database-compatibility:
@@ -164,3 +173,4 @@ jobs:
       - run: npx prisma generate
       - run: npx prisma migrate deploy
       - run: npm run test:integration
+      - run: npm run test:integration:empty-tournament

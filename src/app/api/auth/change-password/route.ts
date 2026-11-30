@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { authenticate, hashPassword, verifyPassword } from "@/lib/auth";
 import { getSession } from "@/lib/session";
+import { normalizeSecurityAnswer, passwordValidationError } from "@/features/auth/model";
 import { tryReadJsonRequest } from "@/lib/request-validation";
 
 async function handlePOST(req: NextRequest) {
@@ -14,13 +15,13 @@ async function handlePOST(req: NextRequest) {
 
   const body = await tryReadJsonRequest<Record<string, unknown>>(req);
   if (!body.ok) return body.response;
-  const answer = typeof body.value.answer === "string" ? body.value.answer : "";
+  const answer = normalizeSecurityAnswer(body.value.answer);
   const newPassword = typeof body.value.newPassword === "string" ? body.value.newPassword : "";
   const confirmPassword = typeof body.value.confirmPassword === "string" ? body.value.confirmPassword : "";
   const verifyOnly = body.value.verifyOnly === true;
 
   if (!answer) {
-    return NextResponse.json({ error: "请输入安全答案" }, { status: 400 });
+    return NextResponse.json({ error: "安全答案不能为空且不能超过 72 字节" }, { status: 400 });
   }
 
   const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -44,8 +45,9 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ error: "请填写所有字段" }, { status: 400 });
   }
 
-  if (newPassword.length < 11) {
-    return NextResponse.json({ error: "密码至少11位" }, { status: 400 });
+  const passwordError = passwordValidationError(newPassword);
+  if (passwordError) {
+    return NextResponse.json({ error: passwordError }, { status: 400 });
   }
 
   if (newPassword !== confirmPassword) {

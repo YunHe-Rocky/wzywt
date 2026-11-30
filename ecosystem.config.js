@@ -1,11 +1,11 @@
 const { isAbsolute, resolve } = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
-const { readRedisEnv, readDeployEnv, readOcrEnv, parseSelectedEnv } = require("./scripts/deploy-env.mjs");
+const { readRedisEnv, readDeployEnv, readOcrEnv, parseSelectedEnv } = require("./scripts/deployment/deploy-env.mjs");
 const packageJson = require("./package.json");
 const os = require("node:os");
 const { pathToFileURL } = require("node:url");
 const { readResourceSettings, resourceSettingKeys, resourceMemoryBudget } = require("./src/core/resource-settings.ts");
-const { runtimeCommand } = require("./scripts/runtime-command.mjs");
+const { runtimeCommand } = require("./scripts/runtime/runtime-command.mjs");
 
 function safeProjectName(value) {
   return String(value ?? "")
@@ -19,6 +19,7 @@ const redisEnvFile = resolve(appDir, ".env");
 const entryValues = existsSync(redisEnvFile) ? readDeployEnv(redisEnvFile) : new Map();
 // Explicit values also clear PM2's cached settings when changing deployment mode.
 const entryEnv = {
+  TRUSTED_PROXY_CIDRS: process.env.TRUSTED_PROXY_CIDRS ?? entryValues.get("TRUSTED_PROXY_CIDRS") ?? "",
   PUBLIC_ORIGIN: process.env.PUBLIC_ORIGIN ?? entryValues.get("PUBLIC_ORIGIN") ?? "",
   DEPLOY_ENVIRONMENT: process.env.DEPLOY_ENVIRONMENT ?? entryValues.get("DEPLOY_ENVIRONMENT") ?? "production",
   SESSION_COOKIE_SECURE: process.env.SESSION_COOKIE_SECURE ?? entryValues.get("SESSION_COOKIE_SECURE") ?? "",
@@ -68,7 +69,7 @@ module.exports = {
     {
       name: webName,
       script: webCommand.script,
-      node_args: ["--import", pathToFileURL(resolve(__dirname, "scripts/runtime-preload.mjs")).href],
+      node_args: ["--import", pathToFileURL(resolve(__dirname, "scripts/runtime/runtime-preload.mjs")).href],
       args: webCommand.args,
       cwd: appDir,
       env: {
@@ -99,7 +100,7 @@ module.exports = {
       // Load TypeScript in the managed Node process instead.
       script: cronCommand.script,
       interpreter: "node",
-      node_args: ["--import", pathToFileURL(resolve(__dirname, "scripts/runtime-preload.mjs")).href, ...cronCommand.nodeArgs],
+      node_args: ["--import", pathToFileURL(resolve(__dirname, "scripts/runtime/runtime-preload.mjs")).href, ...cronCommand.nodeArgs],
       args: cronCommand.args,
       cwd: appDir,
       env: {

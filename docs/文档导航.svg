@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="580" viewBox="0 0 1100 580" role="img" aria-labelledby="title description">
+  <title id="title">王者演武堂文档导航</title>
+  <desc id="description">现行文档分为产品、架构、设计和运维；建议写入 tmp，确认后进入计划；版本和归档保存变化与历史证据。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#69796c"/></marker>
+    <style>
+      text { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+      .title { font-size: 30px; font-weight: 700; fill: #243c30; }
+      .subtitle { font-size: 16px; fill: #59655b; }
+      .label { font-size: 13px; letter-spacing: 2px; fill: #667568; }
+      .name { font-size: 24px; font-weight: 700; fill: #243c30; }
+      .detail { font-size: 15px; fill: #515e53; }
+      .small { font-size: 14px; fill: #58665c; }
+      .card { fill: #fffdf8; stroke: #d7dccf; stroke-width: 1.5; }
+      .line { fill: none; stroke: #69796c; stroke-width: 2; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1100" height="580" rx="20" fill="#f5f2ea"/>
+  <rect x="34" y="35" width="7" height="47" rx="3" fill="#a43e32"/>
+  <text x="57" y="60" class="title">文档有位置，阅读有顺序</text>
+  <text x="57" y="89" class="subtitle">先找你要做的事，再进入对应导读。每个目录都能接着往下读。</text>
+  <text x="40" y="133" class="label">看现在 · 四类现行说明</text>
+  <g transform="translate(40 150)">
+    <rect width="240" height="139" rx="12" class="card"/>
+    <rect x="0" y="0" width="240" height="5" rx="2" fill="#a43e32"/>
+    <text x="20" y="43" class="name">产品</text>
+    <text x="20" y="74" class="detail">使用流程 · 房间与分队规则</text>
+    <text x="20" y="111" class="small">我要知道：有哪些功能？</text>
+  </g>
+  <g transform="translate(300 150)">
+    <rect width="240" height="139" rx="12" class="card"/>
+    <rect x="0" y="0" width="240" height="5" rx="2" fill="#426855"/>
+    <text x="20" y="43" class="name">架构</text>
+    <text x="20" y="74" class="detail">代码 · 数据 · 接口 · 调度</text>
+    <text x="20" y="111" class="small">我要知道：系统怎么工作？</text>
+  </g>
+  <g transform="translate(560 150)">
+    <rect width="240" height="139" rx="12" class="card"/>
+    <rect x="0" y="0" width="240" height="5" rx="2" fill="#a8834a"/>
+    <text x="20" y="43" class="name">设计</text>
+    <text x="20" y="74" class="detail">视觉 · 布局 · 状态 · 交互</text>
+    <text x="20" y="111" class="small">我要知道：页面怎么统一？</text>
+  </g>
+  <g transform="translate(820 150)">
+    <rect width="240" height="139" rx="12" class="card"/>
+    <rect x="0" y="0" width="240" height="5" rx="2" fill="#577584"/>
+    <text x="20" y="43" class="name">运维</text>
+    <text x="20" y="74" class="detail">部署 · 配置 · 备份 · 排障</text>
+    <text x="20" y="111" class="small">我要知道：怎样可靠运行？</text>
+  </g>
+  <text x="40" y="338" class="label">管变化 · 从建议到证据</text>
+  <g transform="translate(40 356)">
+    <rect width="214" height="111" rx="12" fill="#e7eee5" stroke="#c6d3c1"/>
+    <text x="20" y="40" class="name">tmp · 建议</text>
+    <text x="20" y="73" class="detail">随手记录，保留讨论</text>
+  </g>
+  <path d="M 267 412 H 321" class="line"/>
+  <text x="279" y="396" class="small">确认</text>
+  <g transform="translate(337 356)">
+    <rect width="214" height="111" rx="12" fill="#efe7da" stroke="#d8c9af"/>
+    <text x="20" y="40" class="name">计划</text>
+    <text x="20" y="73" class="detail">汇总状态，明确验收</text>
+  </g>
+  <path d="M 565 412 H 617" class="line"/>
+  <text x="576" y="396" class="small">验证</text>
+  <g transform="translate(634 356)">
+    <rect width="200" height="111" rx="12" class="card"/>
+    <text x="20" y="40" class="name">版本</text>
+    <text x="20" y="73" class="detail">登记变化与提交范围</text>
+  </g>
+  <g transform="translate(854 356)">
+    <rect width="206" height="111" rx="12" class="card"/>
+    <text x="20" y="40" class="name">归档</text>
+    <text x="20" y="73" class="detail">旧计划与历史证据</text>
+  </g>
+  <path d="M 445 480 V 495 H 954 V 480" fill="none" stroke="#9aa495" stroke-width="1.5" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+  <text x="579" y="520" class="small">取消决定或历史过程 → 归档保存</text>
+  <text x="40" y="557" class="small">现行说明回答“现在怎样”；计划回答“下一步”；历史材料保留当时的基线和限制。</text>
+</svg>

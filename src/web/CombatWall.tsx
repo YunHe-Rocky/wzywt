@@ -81,11 +81,11 @@ export function CombatWall() {
     finally { uploadRef.current = null; setPublishing(false); }
   }
 
-  return <div className="page-shell page-shell--wide combat-wall">
-    <header className="feature-hero combat-hub-hero"><div><p className="feature-kicker">COMBAT FEED</p><h1>演武动态</h1><p>分享高光时刻，复盘每一次团战。</p></div>{user && <button className="btn-primary" aria-expanded={composerOpen} aria-controls="combat-publisher" onClick={() => setComposerOpen(v => !v)} disabled={publishing}><ArenaIcon name="plus" width="16" height="16" />{composerOpen ? "收起发布" : "发布动态"}</button>}</header>
+  return <div className="page-shell page-shell--wide combat-wall press-feed">
+    <header className="press-article-head"><div><h1>演武动态</h1><p>队友发布的对局录像与复盘。</p></div>{user && <button className="btn-primary" aria-expanded={composerOpen} aria-controls="combat-publisher" onClick={() => setComposerOpen(v => !v)} disabled={publishing}><ArenaIcon name="plus" width="16" height="16" />{composerOpen ? "收起发布" : "发布动态"}</button>}</header>
     {!loaded ? <div className="feature-empty" role="status">正在确认登录状态…</div> : !user ? <section className="feature-empty"><h2>和队友一起交流复盘</h2><p>登录后可以浏览视频、发布动态和参与评论。</p><Link className="btn-primary" prefetch={false} href={protectedPageLoginRedirect(pathname)}>登录查看动态</Link></section> : <>
     {composerOpen && <section id="combat-publisher" className="feature-section combat-publisher" aria-labelledby="publish-title">
-      <div><p className="feature-kicker">SHARE YOUR PLAY</p><h2 id="publish-title">发布复盘</h2><p className="combat-upload-hint">{policy ? `支持 MP4 / WebM，最长 ${policy.maxDurationSeconds / 60} 分钟，最大 ${policy.maxBytes / 1024 ** 2} MiB。` : "正在读取上传限制…"}</p>{policyError && <p role="alert">{policyError} <button className="text-action" onClick={() => setRevision(v => v + 1)}>重试</button></p>}</div>
+      <div><h2 id="publish-title">发布复盘</h2><p className="combat-upload-hint">{policy ? `支持 MP4 / WebM，最长 ${policy.maxDurationSeconds / 60} 分钟，最大 ${policy.maxBytes / 1024 ** 2} MiB。` : "正在读取上传限制…"}</p>{policyError && <p role="alert">{policyError} <button className="text-action" onClick={() => setRevision(v => v + 1)}>重试</button></p>}</div>
       <form onSubmit={publish} aria-busy={publishing}>
         <label>标题<input name="title" minLength={2} maxLength={128} required placeholder="这场团战为什么能赢" disabled={publishing} /></label>
         <label className="combat-content-field">正文<textarea name="content" minLength={2} maxLength={10000} rows={4} required placeholder="记录关键节点、决策依据和可复用经验" disabled={publishing} /></label>
@@ -96,10 +96,14 @@ export function CombatWall() {
         {publishing && <div className="combat-upload-progress"><progress max={100} value={progress} aria-label="视频上传进度" /><span role="status">{progress === 100 ? "视频已上传，正在验证并保存" : `已上传 ${progress}%`}</span><button type="button" className="btn-subtle" onClick={() => uploadRef.current?.abort()}>取消上传</button></div>}
       </form>
     </section>}
-    <section aria-labelledby="feed-title"><div className="feature-heading"><div><p className="feature-kicker">LATEST</p><h2 id="feed-title">最新动态 <small>{total} 条</small></h2></div><button className="btn-subtle" disabled={loading} onClick={() => setRevision(v => v + 1)}>刷新</button></div>
-      {loading ? <div className="feature-empty" role="status">正在读取动态…</div> : loadError ? <div className="feature-empty" role="alert">{loadError}<button className="btn-subtle" onClick={() => setRevision(v => v + 1)}>重新加载</button></div> : posts.length === 0 ? <div className="feature-empty">还没有复盘，发布第一条动态吧。</div> : <div className="combat-grid">{posts.map(post => <article className="combat-card" key={post.id}>
-        <Link className="combat-card-cover" href={`${prefix}/combat/${post.id}`} aria-label={`播放：${post.title}`}><span aria-hidden="true">▶</span><small>观看复盘</small></Link>
-        <div className="combat-card-body"><div className="feature-meta-row"><strong>{post.author.username}</strong><span>{new Date(post.createdAt).toLocaleDateString("zh-CN")}</span>{post.status === "hidden" && <span className="feature-status">已隐藏</span>}</div><h3><Link href={`${prefix}/combat/${post.id}`}>{post.title}</Link></h3><p>{post.content}</p><footer><span>赞 {post._count.likes} · 评论 {post._count.comments}</span><Link className="btn-subtle" href={`${prefix}/combat/${post.id}`}>查看复盘</Link></footer></div>
+    <section aria-labelledby="feed-title"><div className="feature-heading"><div><h2 id="feed-title">最新动态 <small>{total} 条</small></h2></div><button className="btn-subtle" disabled={loading} onClick={() => setRevision(v => v + 1)}>刷新</button></div>
+      {loading ? <div className="feature-empty" role="status">正在读取动态…</div> : loadError ? <div className="feature-empty" role="alert">{loadError}<button className="btn-subtle" onClick={() => setRevision(v => v + 1)}>重新加载</button></div> : posts.length === 0 ? <div className="feature-empty">还没有复盘，发布第一条动态吧。</div> : <div className="press-feed-list">{posts.map(post => <article className="press-feed-entry" key={post.id}>
+        <time className="press-feed-date" dateTime={post.createdAt}><b>{new Date(post.createdAt).getDate()}</b><span>{new Date(post.createdAt).toLocaleDateString("zh-CN",{year:"numeric",month:"short"})}</span></time>
+        <div className="press-feed-copy">
+          <span className="press-byline">{post.author.username}</span>{post.status === "hidden" && <span className="feature-status">已隐藏</span>}
+          <h3><Link href={`${prefix}/combat/${post.id}`}>{post.title}</Link></h3><p>{post.content}</p>
+          <footer><span>赞 {post._count.likes} · 评论 {post._count.comments}</span><Link className="press-link" href={`${prefix}/combat/${post.id}`} aria-label={`播放：${post.title}`}>观看复盘<ArenaIcon name="arrow" width="16" height="16" /></Link></footer>
+        </div>
       </article>)}</div>}
       <div className="pagination" aria-label="动态分页"><button className="btn-subtle" disabled={loading || page <= 1} onClick={() => setPage(v => v - 1)}>上一页</button><span aria-live="polite">第 {page} / {totalPages} 页</span><button className="btn-subtle" disabled={loading || page >= totalPages} onClick={() => setPage(v => v + 1)}>下一页</button></div>
     </section></>}

@@ -95,7 +95,7 @@ function createScheduler(): ResourceScheduler {
   scheduler.registerPage({
     name: "tournaments",
     requiresAuth: true,
-    resources: [{ name: "tournaments.lobby", mode: "immediate" }],
+    resources: [{ name: "tournaments.lobby", mode: "immediate", refreshOnAcquire: true }],
   });
   scheduler.registerPage({
     name: "heroes",

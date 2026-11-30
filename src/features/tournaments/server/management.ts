@@ -3,6 +3,7 @@ import { normalizeHeroPowerScore, ROLES } from "@/core/game";
 import { prisma } from "@/lib/db";
 import { PermissionError } from "@/lib/permissions";
 import { ServiceError } from "@/lib/service-error";
+import { reconcileOrDeleteTournament } from "./lifecycle";
 
 function userIdFrom(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value <= 0 || value > 2_147_483_647) {
@@ -47,6 +48,50 @@ export async function manageTournamentAdministrator(tournamentId: number, userId
     } else {
       await tx.tournamentAdmin.deleteMany({ where: { tournamentId, userId: targetUserId, role: "co_owner" } });
     }
+  });
+}
+
+export async function kickTournamentMember(tournamentId: number, userId: number, target: unknown) {
+  const targetUserId = userIdFrom(target);
+  await managedTransaction(async (tx) => {
+    const actor = await tx.tournamentAdmin.findUnique({ where: { tournamentId_userId: { tournamentId, userId } } });
+    if (!actor) throw new PermissionError();
+    const memberKey = { tournamentId_userId: { tournamentId, userId: targetUserId } };
+    const targetAdmin = await tx.tournamentAdmin.findUnique({ where: memberKey, select: { role: true } });
+    if (targetAdmin?.role === "owner") throw new ServiceError("VALIDATION_ERROR", "不能踢出房主");
+    const member = await tx.tournamentPlayer.findUnique({
+      where: memberKey,
+      select: { isSpectator: true, tournament: { select: { status: true, splitResult: true } } },
+    });
+    if (!member) throw new ServiceError("NOT_FOUND", "该成员已不在房间");
+    if (!member.isSpectator && (member.tournament.status === "completed" || member.tournament.splitResult !== null)) {
+      throw new ServiceError("CONFLICT", "赛事已分队，不能移除参赛选手");
+    }
+    const demote = targetAdmin?.role === "co_owner";
+    if (demote) await tx.tournamentAdmin.delete({ where: memberKey });
+    await tx.tournamentPlayer.delete({ where: memberKey });
+    await tx.adminOperation.create({
+      data: { tournamentId, adminId: userId, action: demote ? "demote_and_kick" : "kick", targetId: targetUserId },
+    });
+    await reconcileOrDeleteTournament(tx, tournamentId);
+  });
+}
+
+export async function leaveTournament(tournamentId: number, userId: number) {
+  await managedTransaction(async (tx) => {
+    const room = await tx.tournament.findUnique({
+      where: { id: tournamentId }, select: { status: true, splitResult: true, deadline: true },
+    });
+    const canLeave = room?.splitResult === null && (
+      room.status === "recruiting" || (room.status === "locked" && room.deadline.getTime() > Date.now())
+    );
+    if (!canLeave) throw new ServiceError("VALIDATION_ERROR", "赛事已截止");
+    const memberKey = { tournamentId_userId: { tournamentId, userId } };
+    const admin = await tx.tournamentAdmin.findUnique({ where: memberKey, select: { role: true } });
+    if (admin?.role === "owner") throw new ServiceError("VALIDATION_ERROR", "房主不能退出，请取消赛事");
+    const removed = await tx.tournamentPlayer.deleteMany({ where: { tournamentId, userId } });
+    if (!removed.count) throw new ServiceError("NOT_FOUND", "你已不在房间");
+    await reconcileOrDeleteTournament(tx, tournamentId);
   });
 }
 

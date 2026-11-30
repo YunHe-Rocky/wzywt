@@ -35,7 +35,9 @@ export function confirmMatch<T>(tournamentId: string | number, matchId: string |
   return jsonRequest<T>(`${matchBase(tournamentId, matchId)}/confirmation`, "PUT", input);
 }
 
-export function submitMatchRecord<T>(tournamentId: string | number, matchId: string | number, input: unknown) {
+export function submitMatchRecord<T>(tournamentId: string | number, matchId: string | number, input: {
+  expectedMatchRevision: number; winnerSide: "red" | "blue"; redTotalKills: number; blueTotalKills: number; playedAt?: string;
+}) {
   return jsonRequest<T>(`${matchBase(tournamentId, matchId)}/submit`, "POST", input);
 }
 

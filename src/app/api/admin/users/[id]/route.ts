@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeSuperAdmin } from "@/lib/permissions";
+import { apiErrorResponse } from "@/lib/api-errors";
 import { prisma } from "@/lib/db";
 import { deleteUserAndOwnedTournaments } from "@/features/users/server/deleteUser";
 import { tryReadJsonRequest } from "@/lib/request-validation";
@@ -73,8 +74,12 @@ async function handleDELETE(req: NextRequest, props: { params: Promise<{ id: str
   if (!target) return NextResponse.json({ error: "用户不存在" }, { status: 404 });
   if (target.role === "admin") return NextResponse.json({ error: "不能删除管理员" }, { status: 403 });
 
-  await deleteUserAndOwnedTournaments(targetId);
-  return NextResponse.json({ ok: true });
+  try {
+    await deleteUserAndOwnedTournaments(targetId);
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    return apiErrorResponse(error, { request: req, useCase: "admin.users.delete" });
+  }
 }
 
 export const PATCH = withRequestCapacity(handlePATCH);

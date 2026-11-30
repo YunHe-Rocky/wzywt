@@ -18,7 +18,7 @@ function isProtectedPath(path: string): boolean {
   return PROTECTED_PREFIXES.some((p) => matchesPath(path, p));
 }
 const PUBLIC_API = ["/api/health", "/api/auth", "/api/official-news", "/api/announcements", "/api/changelog", "/api/tournaments/public", "/api/heroes", "/api/equipment", "/api/resources"];
-const STATIC_PREFIXES = ["/_next", "/public", "/art"];
+const STATIC_PREFIXES = ["/_next", "/public", "/art", "/fonts"];
 const STATIC_FILES = new Set(["/favicon.ico", "/robots.txt", "/sitemap.xml"]);
 const SESSION_COOKIE = "wzyt_session";
 

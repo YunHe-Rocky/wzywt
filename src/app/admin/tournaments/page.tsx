@@ -67,9 +67,8 @@ export default function AdminTournamentsPage() {
   const totalPages = Math.ceil(total / 20);
 
   return (
-    <div className="px-6 py-8">
-      <h1 className="text-xl font-bold mb-1">房间管理</h1>
-      <p className="text-[12px] text-text-muted mb-5">共 {total} 个房间</p>
+    <div className="admin-page">
+      <header className="admin-page-heading"><h1>房间管理</h1><p>共 {total} 个房间</p></header>
       {error && <p role="alert" className="mb-4 text-[12px] text-red">{error}</p>}
 
       {loading ? (
@@ -77,8 +76,8 @@ export default function AdminTournamentsPage() {
       ) : tournaments.length === 0 ? (
         <div className="text-center py-16 text-text-muted text-sm">暂无房间</div>
       ) : (
-        <div className="card !p-0 overflow-hidden">
-          <div style={{ overflowX: "auto" }}>
+        <div className="operations-register">
+          <div className="operations-table-scroll" role="region" tabIndex={0} aria-label="房间管理明细">
             <table className="w-full text-sm border-collapse">
               <thead>
                 <tr className="border-b border-border-light bg-black/[0.015]">

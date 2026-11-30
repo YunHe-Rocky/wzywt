@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
-import { auditWidths, assertViewportBounds } from './viewport-bounds.mjs';
+import { auditWidths, assertViewportBounds } from '../support/viewport-bounds.mjs';
 
 const base = process.env.E2E_BASE_URL || "http://localhost:8001";
 const browser = await chromium.launch({ headless: true, executablePath: process.env.E2E_BROWSER_PATH || undefined });
