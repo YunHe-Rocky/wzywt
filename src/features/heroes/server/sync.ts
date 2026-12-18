@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { resourceCheckpoint, resourceGovernor } from "@/lib/resource-governor";
-import { load } from "cheerio";
+import { parse, serialize, type DefaultTreeAdapterTypes as Html } from "parse5";
 import * as iconv from "iconv-lite";
 import { createHash } from "crypto";
 import { getHeaders, validateCrawlUrl } from "@/lib/anti-bot";
@@ -159,30 +159,65 @@ function parseMingGe(html: string): { hasMingGe: boolean; mingGeName: string | n
   return { hasMingGe: false, mingGeName: null };
 }
 
+// The two catalog pages use fixed tags and class names. Walk the same
+// HTML5 tree directly, in document order, without a selector engine.
+function* descendants(root?: Html.ParentNode): Generator<Html.ChildNode> {
+  if (!root) return;
+  const stack = root.childNodes.slice().reverse();
+  while (stack.length) {
+    const node = stack.pop()!;
+    yield node;
+    if ("childNodes" in node) {
+      for (let i = node.childNodes.length - 1; i >= 0; --i) stack.push(node.childNodes[i]);
+    }
+  }
+}
+
+function attr(node: Html.Element | undefined, key: string): string {
+  return node?.attrs.find(item => item.name === key)?.value ?? "";
+}
+
+function elements(root: Html.ParentNode | undefined, tag: string | null, className?: string): Html.Element[] {
+  const items: Html.Element[] = [];
+  for (const node of descendants(root)) {
+    if (!("tagName" in node) || (tag && node.tagName !== tag)) continue;
+    if (!className || attr(node, "class").split(/\s+/).includes(className)) items.push(node);
+  }
+  return items;
+}
+
+function textOf(root?: Html.ParentNode): string {
+  let result = "";
+  for (const node of descendants(root)) if ("value" in node) result += node.value;
+  return result;
+}
+
 // ── Parse skills ────────────────────────────────────────────────────
 export function parseSkills(html: string): { name: string; cd: string; cost: string; desc: string }[] {
-  const $ = load(html);
+  const page = parse(html);
 
   // 1. Standard page: .skill-show .show-list
   const skills: { name: string; cd: string; cost: string; desc: string }[] = [];
-  $(".skill-show .show-list").each((_, el: any) => {
-    const name = sanitize($(el).find(".skill-name b").text());
-    if (!name) return;
-    const spans = $(el).find(".skill-name span");
+  const entries = elements(page, null, "skill-show").flatMap(group => elements(group, null, "show-list"));
+  for (const item of entries) {
+    const title = elements(item, null, "skill-name")[0];
+    const name = sanitize(textOf(elements(title, "b")[0]));
+    if (!name) continue;
+    const spans = elements(title, "span");
     skills.push({
       name,
-      cd: sanitize(spans.eq(0).text().replace(/冷却值[：:]\s*/, "")),
-      cost: sanitize(spans.eq(1).text().replace(/消耗[：:]\s*/, "")),
-      desc: sanitize($(el).find(".skill-desc").text()),
+      cd: sanitize(textOf(spans[0]).replace(/冷却值[：:]\s*/, "")),
+      cost: sanitize(textOf(spans[1]).replace(/消耗[：:]\s*/, "")),
+      desc: sanitize(textOf(elements(item, null, "skill-desc")[0])),
     });
-  });
+  }
   if (skills.length >= 3) return skills;
 
   // 2. Preview page: .detail-js with <b> skill titles
-  const $detail = $(".detail-js");
-  if ($detail.length > 0) {
+  const detail = elements(page, null, "detail-js")[0];
+  if (detail) {
     const previewSkills: { name: string; cd: string; cost: string; desc: string }[] = [];
-    const html = $detail.html() || "";
+    const html = serialize(detail);
 
     // Split by <b>...</b> blocks to extract title + description pairs
     const bRegex = /<b[^>]*>(?:<font[^>]*>)?([^<]+)(?:<\/font>)?<\/b>\s*(?:<br\s*\/?>\s*)?([^<]*)/gi;
@@ -198,7 +233,7 @@ export function parseSkills(html: string): { name: string; cd: string; cost: str
 
     // If regex found nothing, try text-based extraction
     if (previewSkills.length === 0) {
-      const text = sanitize($detail.text());
+      const text = sanitize(textOf(detail));
       const lines = text.split(/[。！？\n]/).filter((l) => l.length > 10);
       if (lines.length >= 2) {
         previewSkills.push({ name: "技能详情", cd: "", cost: "", desc: lines.slice(0, 3).join("。") });
@@ -239,16 +274,16 @@ export async function fetchHeroList(
   });
   const idMap = new Map<number, string>(); // ename → cname from HTML
   if (htmlRes.ok && htmlRes.text) {
-    const $ = load(htmlRes.text as string);
-    $("a[href*='herodetail/']").each((_, el) => {
-      const href = $(el).attr("href") || "";
+    const page = parse(htmlRes.text as string);
+    for (const link of elements(page, "a")) {
+      const href = attr(link, "href");
       const m = href.match(/herodetail\/(\d+)\.shtml/);
       if (m) {
         const ename = parseInt(m[1]);
-        const cname = $(el).find("img").attr("alt") || $(el).text().trim() || "";
+        const cname = attr(elements(link, "img")[0], "alt") || textOf(link).trim();
         if (ename && cname && !idMap.has(ename)) idMap.set(ename, cname);
       }
-    });
+    }
   }
   console.log(`[sync] ${idMap.size} heroes from herolist.shtml`);
 

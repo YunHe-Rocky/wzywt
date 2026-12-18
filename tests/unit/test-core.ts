@@ -388,6 +388,11 @@ assert.equal(calculateLanePowerRank([
 ]), 22.115);
 assert.equal(formatLanePowerRank(22.999), "22");
 assert.equal(formatLanePowerRank(35), "35");
+assert.deepEqual(createHeroImageCandidates({ heroId: 167, skinIndex: 1, preferPortrait: true }), [
+  "/heroes/images/167.jpg",
+  "/heroes/skins/167/1.jpg",
+]);
+assert.equal(createHeroImageCandidates({ heroId: 167, skinIndex: 1 })[0], "/heroes/skins/167/1.jpg");
 assert.deepEqual(createHeroImageCandidates({
   heroId: 167,
   skinIndex: 2,

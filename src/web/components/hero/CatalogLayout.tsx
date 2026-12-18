@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { type ReactNode, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -81,6 +82,6 @@ export function CatalogFilter({ label, children }: { label: string; children: Re
 export function EquipmentIcon({ id, name, url }: { id: number; name: string; url?: string }) {
   const [failed, setFailed] = useState(false);
   return <span className="atlas-item-icon" aria-hidden="true">
-    {failed ? name[0] : <img src={url || `/equipment/images/${id}.png`} alt="" width="72" height="72" loading="lazy" onError={() => setFailed(true)} />}
+    {failed ? name[0] : <NextImage unoptimized src={url || `/equipment/images/${id}.png`} alt="" width="72" height="72" loading="lazy" onError={() => setFailed(true)} />}
   </span>;
 }

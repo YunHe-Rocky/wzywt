@@ -1,11 +1,12 @@
 "use client";
 
+import NextImage from "next/image";
 import Link from "next/link";
 import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
 import { useToast } from "@/web/components/ui/Toast";
 import { CatalogFilter, CatalogFilters, CatalogHeading } from "./CatalogLayout";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useHeroes } from "@/features/heroes/client";
 import { createHeroImageCandidates } from "@/features/heroes/model";
@@ -38,7 +39,7 @@ function HeroImage({ hero }: { hero: Hero }) {
     try { return parseInt(localStorage.getItem(`hero_skin_${hero.id}`) || "") || 1; }
     catch { return 1; }
   })();
-  const skin = (() => {
+  const skin = useMemo(() => {
     try {
       const skins = JSON.parse(hero.skinsJson || "[]") as {
         index: number;
@@ -48,7 +49,7 @@ function HeroImage({ hero }: { hero: Hero }) {
     } catch {
       return undefined;
     }
-  })();
+  }, [hero.skinsJson, skinIndex]);
   const generatedHigh = `https://game.gtimg.cn/images/yxzj/img201606/skin/hero-info/${hero.id}/${hero.id}-bigskin-${skinIndex}.jpg`;
   const candidates = createHeroImageCandidates({
     heroId: hero.heroId ?? hero.id,
@@ -69,7 +70,7 @@ function HeroImage({ hero }: { hero: Hero }) {
 
   return <div className="atlas-portrait" data-lane={hero.roleType}>
     {(!loaded || failed) && <span aria-hidden="true">{hero.name[0]}</span>}
-    {imageUrl && !failed && <img src={imageUrl} alt={hero.name} loading="lazy" data-loaded={loaded}
+    {imageUrl && !failed && <NextImage unoptimized width={270} height={180} src={imageUrl} alt={hero.name} loading="lazy" data-loaded={loaded}
       onLoad={() => setLoaded(true)} onError={() => {
         if (candidateIndex + 1 < candidates.length) setCandidateIndex(candidateIndex + 1);
         else setFailed(true);

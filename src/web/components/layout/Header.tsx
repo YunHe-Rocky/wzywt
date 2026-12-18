@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { useToast } from "@/web/components/ui/Toast";
-import { useAuth } from "@/features/auth/client";
+import { useAuth, useLogout } from "@/features/auth/client";
 import { getCurrentUser } from "@/features/auth/client/api";
 import { protectedPageLoginRedirect } from "@/features/auth/redirect";
 import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
@@ -43,7 +43,8 @@ export function Header() {
   const prefix = /^\/m(?:\/|$)/.test(pathname) ? "/m" : "";
   const basePath = pathname.slice(prefix.length) || "/";
   const home = prefix || "/";
-  const { user, loaded, logout } = useAuth();
+  const { user, loaded, error, retry } = useAuth();
+  const logout = useLogout();
   const { error: notify } = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
   const [dialog, setDialog] = useState<"password" | "recovery" | "delete" | null>(null);
@@ -130,6 +131,7 @@ export function Header() {
         </div>
       </div>
     </header>
+    {error && <p role="alert" className="session-warning">{error}<button type="button" onClick={retry}>重新连接</button></p>}
     {user && dialog === "recovery" && <RecoverySettings onClose={closeDialog} />}
     <SecurityQuestionModal question={securityQuestion} open={dialog === "password"} onClose={closeDialog} />
     <DeleteAccountModal open={dialog === "delete"} onClose={closeDialog} />

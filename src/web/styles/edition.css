@@ -127,6 +127,15 @@
   --club-surface: var(--bg-card);
   --club-line: var(--border-light);
 }
+.session-warning {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+  gap: 4px 12px; padding: 6px 16px; background: #fff0d9; color: #733e13;
+  font-size: .9rem; line-height: 1.6; text-align: center;
+}
+.session-warning button {
+  min-height: 44px; padding-inline: 12px; color: #09574d; font-weight: 700;
+  text-decoration: underline; text-underline-offset: 4px;
+}
 .edition-header {
   --mast-ink: var(--night);
   --mast-type: var(--rice);

@@ -74,7 +74,7 @@ async function run(width, mobile) {
   const page = await context.newPage();
   const errors = [];
   const previewCodes = [], joined = [], created = [], cursors = [];
-  let newsReads = 0, sessionReads = 0, busyAt = 0;
+  let newsReads = 0, sessionReads = 0, busyAt = 0, failSession = false;
   let signedIn = true, lobbyState = "rooms", denyPreview = false, leases = 0, guestListings = 0;
   const lobbyPayload = () => ({
     tournaments: lobbyState === "empty" ? [] : [mine],
@@ -90,6 +90,7 @@ async function run(width, mobile) {
     const respond = (json, status = 200) => route.fulfill({ status, json });
     if (url.pathname === "/api/auth/me") {
       sessionReads++;
+      if (failSession) return respond({ code: "RESOURCE_BUSY" }, 503);
       return respond({ user: signedIn ? user : null });
     }
     if (url.pathname === "/api/auth/login") {
@@ -299,6 +300,17 @@ async function run(width, mobile) {
     assert.equal(created[0].announcement, "八点集合");
     assert.equal(created[0].isPublic, false);
     assert.ok(Date.parse(created[0].deadline) > Date.now());
+
+    failSession = true;
+    const previousLeases = leases;
+    await visit();
+    await page.getByRole("alert").filter({ hasText: "未能确认登录状态" }).waitFor();
+    assert.equal(leases, previousLeases, "unverified sessions must not open the private lobby");
+    assert.equal(new URL(page.url()).pathname, lobbyPath);
+    failSession = false;
+    await button(page, "重新连接").click();
+    await openRow.waitFor();
+    assert.equal(leases, previousLeases + 1);
 
     lobbyState = "busy";
     const beforeBusy = leases;

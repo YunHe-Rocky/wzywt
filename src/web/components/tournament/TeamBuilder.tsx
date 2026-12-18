@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useEffect, useMemo, useState } from "react";
 import {
   ROLE_LABELS, HERO_STAT_PROFILES, calcFinalStats, calcSkillDamage,
@@ -199,7 +200,7 @@ export function TeamBuilder({
           <EquipSelect items={equipment} value={pick?.equipIds || []} onChange={ids => save(member.userId, { equipIds: ids })} />
           {!pick?.heroId && !!pick?.equipIds.length && <p>选好英雄后会一起保存装备。</p>}
         </> : items.length > 0 && <div className="room-team-equipment">
-          {items.map(item => <img key={item.id} alt={item.name} title={item.name}
+          {items.map(item => <NextImage unoptimized width={36} height={36} key={item.id} alt={item.name} title={item.name}
             src={item.meta.imageUrl || `/equipment/images/${item.id}.png`} />)}
         </div>}
         {pick?.heroId > 0 && details[pick.heroId] && <HeroStats detail={details[pick.heroId]} equipment={items} />}

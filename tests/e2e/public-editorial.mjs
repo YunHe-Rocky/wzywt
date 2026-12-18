@@ -107,7 +107,9 @@ try {
     assert.deepEqual(await gearNames.allTextContents(), [boots.name, gear.name]);
     await page.getByRole("button", { name: "从高到低" }).click();
     assert.deepEqual(await gearNames.allTextContents(), [gear.name, boots.name]);
-    const searchGear = page.getByLabel("搜索装备名称");
+    // Streamed React markup can briefly contain a second, hidden form
+    // outside <main>. Require a single accessible search field in the page.
+    const searchGear = page.getByRole("main").getByRole("searchbox", { name: "搜索装备名称", exact: true });
     await searchGear.fill("移速");
     assert.deepEqual(await gearNames.allTextContents(), [boots.name]);
     await searchGear.fill("物理攻击");

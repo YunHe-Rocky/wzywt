@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { STAT_LONG_LABELS, STAT_PCT_KEYS, CHAR_TAGS, type EquipListItem } from "@/core/game";
@@ -56,7 +57,7 @@ export function EquipSelect({ items, value, onChange }: Props) {
         const eq = selected[index];
         return <button key={index} type="button" onClick={() => setOpen(true)}
           aria-haspopup="dialog" aria-label={`选择装备，第 ${index + 1} 格${eq ? "，" + eq.name : ""}`}>
-          {eq ? <img src={eq.meta.imageUrl || `/equipment/images/${eq.id}.png`} alt={eq.name} />
+          {eq ? <NextImage unoptimized width={48} height={48} src={eq.meta.imageUrl || `/equipment/images/${eq.id}.png`} alt={eq.name} />
             : <ArenaIcon name="plus" width="16" height="16" />}
         </button>;
       })}
@@ -84,7 +85,7 @@ export function EquipSelect({ items, value, onChange }: Props) {
               const sel = value.includes(eq.id);
               return <button key={eq.id} type="button" onClick={() => toggle(eq.id)}
                 disabled={!sel && value.length >= maxSlots} aria-pressed={sel}>
-                <img src={eq.meta.imageUrl || `/equipment/images/${eq.id}.png`} alt="" />
+                <NextImage unoptimized width={36} height={36} src={eq.meta.imageUrl || `/equipment/images/${eq.id}.png`} alt="" />
                 <span>{eq.name}<small>
                   {eq.stats.map(s => `+${s.value}${STAT_PCT_KEYS.has(s.stat) ? "%" : ""} ${STAT_LONG_LABELS[s.stat] || s.stat}`).join(" ")}
                 </small></span>

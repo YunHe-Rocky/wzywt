@@ -8,7 +8,7 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useToast } from "@/web/components/ui/Toast";
 import { copyRoomInvite, copyText } from "@/web/components/ui/clipboard";
 import { ROLE_LABELS } from "@/core/game";
-import { getCurrentUser } from "@/features/auth/client/api";
+import { useAuth } from "@/features/auth/client";
 import { protectedPageLoginRedirect } from "@/features/auth/redirect";
 import { effectiveTournamentStatus, isTournamentRegistrationWindowOpen, TOURNAMENT_CAPACITY } from "@/features/tournaments/model";
 import {
@@ -19,7 +19,7 @@ import {
   splitTournament,
 } from "@/features/tournaments/client/api";
 
-import type { Tournament, SplitResult, TournamentViewer } from "./TournamentDetail.types";
+import type { Tournament, SplitResult } from "./TournamentDetail.types";
 import { TournamentAdminControls } from "./TournamentAdminControls";
 import { TournamentAnnouncement } from "./TournamentAnnouncement";
 import { TournamentMembers } from "./TournamentMembers";
@@ -43,7 +43,7 @@ function TournamentRoom({ id }: { id: string }) {
   const [splitResult, setSplitResult] = useState<SplitResult | null>(null);
   const [adminMsg, setAdminMsg] = useState("");
   const [pending, setPending] = useState<"join" | "leave" | "split" | "extend" | null>(null);
-  const [me, setMe] = useState<TournamentViewer | null>(null);
+  const { user: me, loaded } = useAuth();
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [extendFrom, setExtendFrom] = useState<string | null>(null);
@@ -85,25 +85,15 @@ function TournamentRoom({ id }: { id: string }) {
     setTournament(null);
     setSplitResult(null);
     setLoadError(null);
-    getCurrentUser(controller.signal)
-      .then(async ({ ok, status, data }) => {
-        if (controller.signal.aborted) return;
-        if (status === 401 || (ok && !data.user)) {
-          redirectToLogin();
-          return;
-        }
-        if (!ok) throw new Error(status === 403 ? "当前账号无法访问战场" : "登录状态检查失败，请稍后重试");
-        setMe(data.user);
-        await refreshTournament();
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : "战场加载失败，请稍后重试");
-      });
+    if (loaded) {
+      if (me) void refreshTournament();
+      else redirectToLogin();
+    }
     return () => {
       controller.abort();
       pendingRead.current?.abort();
     };
-  }, [loadAttempt, refreshTournament, redirectToLogin]);
+  }, [loaded, me, loadAttempt, refreshTournament, redirectToLogin]);
 
   const membership = tournament?.players.find(player => player.userId === me?.userId);
   const waitingForSplit = !loadError && !!membership && !splitResult

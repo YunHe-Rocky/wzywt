@@ -32,7 +32,13 @@ FROM base AS runtime
 ENV NODE_ENV=production PORT=8001 HOST=0.0.0.0
 # Keep the locked tsx/Prisma toolchain: cron executes TypeScript and the migrate
 # job uses the same image/schema as web, without downloading tools on startup.
-COPY --from=runtime-dependencies --chown=node:node /app/node_modules ./node_modules
+# Compile with SWC in the build stage only. Omit Next's development source
+# maps and Prisma's download caches, retaining the generated client, query
+# engine, migration CLI, and sharp's platform libraries.
+COPY --from=runtime-dependencies --chown=node:node \
+    --exclude=@next/swc-* --exclude=next/dist/**/*.map \
+    --exclude=@prisma/engines/node_modules/.cache --exclude=.cache \
+    /app/node_modules/ ./node_modules/
 COPY --from=build --chown=node:node /app/.next ./.next
 COPY --from=build --chown=node:node /app/.runtime-workers ./.runtime-workers
 COPY --from=build --chown=node:node /app/public ./public

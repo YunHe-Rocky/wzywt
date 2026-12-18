@@ -66,6 +66,11 @@ jobs:
       - name: Real development startup and anonymous HTTP routes
         run: npm run test:e2e:startup -- development
       - run: npm run build
+      - name: Check bounded admission, stream release and supervised recovery on the built server
+        run: npm run test:governor:http
+      - name: Audit production dependencies against the locked tree
+        if: matrix.node == 24
+        run: npm run audit:prod
       - name: Verify the built Web release serves HTTP through the PM2 fork entry
         if: matrix.node == 24
         run: npm exec --yes --package=pm2@7.0.4 -- bash tests/deployment/test-pm2-web.sh
@@ -147,7 +152,16 @@ jobs:
       - name: Verify runtime footprint and import existing files into persistent volumes
         run: |
           docker image inspect "wzywt:ci-$GITHUB_SHA" --format 'Image size in bytes {{.Size}}'
-          docker compose exec -T web sh -ec 'test ! -d node_modules/eslint && test ! -d node_modules/playwright && test ! -d .next/cache/webpack && test ! -d src/web'
+          docker compose exec -T web sh -ec '
+            test ! -d node_modules/eslint
+            test ! -d node_modules/playwright
+            test ! -d .next/cache/webpack
+            test ! -d src/web
+            test -z "$(find node_modules/@next -name "swc-*" -print -quit)"
+            test -z "$(find node_modules/next/dist -name "*.map" -print -quit)"
+            test ! -d node_modules/@prisma/engines/node_modules/.cache
+          '
+          docker compose exec -T web node -e "require('sharp'); require('@prisma/client'); require('parse5'); require.resolve('tsx')"
           src=$(mktemp -d)
           echo "CI_LEGACY_MEDIA=$src" >> "$GITHUB_ENV"
           mkdir -p "$src/media/post-videos/2026/12" "$src/avatars"
@@ -158,7 +172,10 @@ jobs:
           cp public/art/jade-guide.webp "$src/avatars/999_1.webp"
           expected=$(sha256sum "$src/media/$path" | cut -d' ' -f1)
           size=$(stat -c %s "$src/media/$path")
-          docker compose exec -T cron node --input-type=module - "$path" "$expected" "$size" <<'NODE'
+          umask 077
+          docker compose exec -T cron node --input-type=module - "$path" "$expected" "$size" > "$src/fixture.json" <<'NODE'
+          import bcrypt from 'bcryptjs';
+          import { randomBytes } from 'node:crypto';
           import { runtimeEnvironment } from './docker/runtime-env.mjs';
           import { PrismaClient } from '@prisma/client';
           if (!process.env.APP_RELEASE_ID?.startsWith('ci-') || process.env.MYSQL_HOST !== 'mysql') throw Error('Expected the isolated CI stack');
@@ -166,10 +183,12 @@ jobs:
           const db = new PrismaClient();
           try {
             const [, , videoStorageKey, sha256, size] = process.argv;
-            await db.user.create({ data: {
-              id: 999, username: 'ci_media_owner', passwordHash: 'disabled', avatar: '999_1.webp',
+            const password = randomBytes(24).toString('hex');
+            const owner = await db.user.create({ data: {
+              id: 999, username: 'ci_media_owner', passwordHash: await bcrypt.hash(password, 10), avatar: '999_1.webp',
               combatPosts: { create: { title: 'Import test', content: 'CI', videoStorageKey, originalFilename: 'ab-cd.mp4', mimeType: 'video/mp4', sha256, size: Number(size) } },
-            } });
+            }, select: { username: true, combatPosts: { select: { id: true } } } });
+            process.stdout.write(JSON.stringify({ username: owner.username, password, id: owner.combatPosts[0].id }));
           } finally { await db.$disconnect(); }
           NODE
           if node scripts/compose.mjs verify-media > "$src/verify.log" 2>&1; then
@@ -251,6 +270,8 @@ jobs:
           actual=$("${target[@]}" exec -T web sha256sum /app/data/media/post-videos/2026/12/ab-cd.mp4 | cut -d' ' -f1)
           test "$actual" = "$expected"
           node scripts/deployment/public-entry-smoke.mjs "$CI_LAN_ORIGIN" "ci-$GITHUB_SHA"
+      - name: Check login, avatar access and video seeking against restored records
+        run: node tests/deployment/verify-restored-media.mjs
       - name: Container diagnostics
         if: failure()
         run: |

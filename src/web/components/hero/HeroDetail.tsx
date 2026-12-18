@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
@@ -117,9 +118,9 @@ function SkinThumbnail({ hero, skin }: { hero: Hero; skin: HeroSkin }) {
     setFailed(false);
   }, [hero.heroId, skin.index]);
 
-  if (failed) return null;
+  if (failed || !candidates[candidateIndex]) return null;
   return (
-    <img
+    <NextImage unoptimized width={56} height={56}
       src={candidates[candidateIndex]}
       alt={skin.name}
       style={{ width: "100%", height: "100%", objectFit: "cover" }}
@@ -232,8 +233,8 @@ export function HeroDetailView() {
   return <div className="hero-detail page-shell page-shell--medium press-directory atlas-hero-detail">
     <Link className="press-link" href={prefix + "/heroes"}>← 返回英雄图鉴</Link>
     <header className="atlas-hero-head">
-      <div className="atlas-hero-image">{imgFailed ? <span>{detail.name[0]}</span> :
-        <img src={currentImageUrl} alt={detail.name} onError={handleImgError} />}</div>
+      <div className="atlas-hero-image">{imgFailed || !currentImageUrl ? <span>{detail.name[0]}</span> :
+        <NextImage unoptimized width={720} height={480} loading="eager" src={currentImageUrl} alt={detail.name} onError={handleImgError} />}</div>
       <div className="atlas-hero-bio">
         <span>{ROLE_LABELS[role] || role || "英雄档案"}</span>
         <h1>{detail.name}</h1><p>{detail.title || detail.meta?.title}</p>

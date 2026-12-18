@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { useAuth } from "@/features/auth/client";
+import { useLogout } from "@/features/auth/client";
 import { ADMIN_NAVIGATION, adminRoutePrefix, isAdminRouteActive } from "@/features/admin/navigation";
 import { ArenaIcon, type ArenaIconName } from "@/web/components/arena/ArenaIcon";
 
@@ -23,7 +23,7 @@ const groups = [...new Set(ADMIN_NAVIGATION.map(item => item.group))];
 export function AdminShell({ username, children }: { username: string; children: React.ReactNode }) {
   const pathname = usePathname();
   const prefix = adminRoutePrefix(pathname);
-  const { logout } = useAuth();
+  const logout = useLogout();
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState("");
   const active = ADMIN_NAVIGATION.find(item => isAdminRouteActive(pathname, item.path));

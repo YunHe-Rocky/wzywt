@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { addCombatPostComment, getCombatPost, moderateCombatPost, removeCombatPostComment, setCombatPostLike } from "@/features/combat-posts/client/api";
-import { getCurrentUser } from "@/features/auth/client/api";
+import { useAuth } from "@/features/auth/client";
 import { useToast } from "@/web/components/ui/Toast";
 import { ConfirmDialog } from "@/web/components/ui/ConfirmDialog";
 import { UserAvatar } from "@/web/components/ui/UserAvatar";
@@ -22,7 +22,8 @@ export function CombatPostDetail() {
   const router = useRouter();
   const [data, setData] = useState<PostData | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [userId, setUserId] = useState<number | null>(null);
+  const { user } = useAuth();
+  const userId = user?.userId;
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation>(null);
   const { success, error } = useToast();
@@ -40,7 +41,7 @@ export function CombatPostDetail() {
       setLoadError(message); error(message);
     }
   }, [error, postId]);
-  useEffect(() => { void load(); getCurrentUser().then(({ data: current }) => setUserId(current.user?.userId ?? null)).catch(() => setUserId(null)); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   async function loadMoreComments() {
     if (!data?.commentPage?.nextCursor) return;
