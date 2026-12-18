@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { isTournamentRegistrationWindowOpen, TOURNAMENT_CAPACITY } from "@/features/tournaments/model";
+import { PartyFilter, roomState } from "../tournament/RoomAvailability";
+import { TOURNAMENT_CAPACITY } from "@/features/tournaments/model";
 import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
 import { copyRoomInvite, copyText } from "@/web/components/ui/clipboard";
 import { useToast } from "@/web/components/ui/Toast";
@@ -20,6 +20,9 @@ export interface PublicHomeRoom {
 
 interface HomeRoomBoardProps {
   rooms: PublicHomeRoom[];
+  now: number;
+  partySize: number;
+  onParty: (size: number) => void;
   prefix: string;
   loading: boolean;
   error: boolean;
@@ -44,32 +47,11 @@ function availability(room: PublicHomeRoom, open: boolean) {
 }
 
 export function HomeRoomBoard({
-  rooms, prefix, loading, error, onRetry, refreshing, refreshFailed, onRefresh, expandedId, onExpand,
+  rooms, now, partySize, onParty, prefix, loading, error, onRetry, refreshing, refreshFailed, onRefresh, expandedId, onExpand,
 }: HomeRoomBoardProps) {
   const { success, error: toastError } = useToast();
-  const [now, setNow] = useState(Date.now);
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    function syncDeadline() {
-      clearTimeout(timer);
-      const time = Date.now();
-      setNow(time);
-      let next = Infinity;
-      for (const room of rooms) {
-        if (isTournamentRegistrationWindowOpen(room.status, room.deadline, time)) {
-          next = Math.min(next, Date.parse(room.deadline));
-        }
-      }
-      if (Number.isFinite(next)) timer = setTimeout(syncDeadline, Math.min(next - time + 1, 2_147_483_647));
-    }
-    syncDeadline();
-    document.addEventListener("visibilitychange", syncDeadline);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", syncDeadline);
-    };
-  }, [rooms]);
+  const available = rooms.filter(room => roomState(room, now) === "open");
+  const freeSeats = available.reduce((total, room) => total + TOURNAMENT_CAPACITY - room._count.players, 0);
 
   async function copyRoomCode(code: string) {
     try {
@@ -98,20 +80,30 @@ export function HomeRoomBoard({
       </button>}
       <Link prefetch={false} href={`${prefix}/tournaments`} className={styles.all}>全部房间<ArenaIcon name="chevron" width="15" height="15" /></Link>
     </header>
+    {!loading && !error && (rooms.length > 0 || partySize > 0) && <div className={styles.filters}>
+      <PartyFilter partySize={partySize} onChange={onParty} />
+      <span className={styles.summary} role="status">
+        {partySize ? <><b>{rooms.length}</b> 间符合</> : <><b>{available.length}</b> 间可报 · <b>{freeSeats}</b> 个空位</>}
+      </span>
+    </div>}
     {!loading && !error && <div className={styles.update} role="status">
       {refreshing ? "正在刷新房间…" : refreshFailed ? "刷新失败，仍显示上次的房间列表" : ""}
     </div>}
     {error ? <div className={styles.message} role="alert">
       <p>暂时无法读取公开房间</p><button type="button" onClick={onRetry}>重新加载</button>
     </div> : loading ? <div className={styles.message} role="status">正在加载房间…</div> :
-      rooms.length === 0 ? <div className={styles.empty}>
+      rooms.length === 0 && partySize ? <div className={styles.message}>
+        <p>这里暂时没有能容纳 {partySize} 人的房间</p>
+        <button type="button" onClick={() => onParty(0)}>清除人数筛选</button>
+        <Link prefetch={false} href={prefix + "/tournaments"}>去大厅找更多</Link>
+      </div> : rooms.length === 0 ? <div className={styles.empty}>
         <span className={styles.emptyIcon}><ArenaIcon name="users" width="23" height="23" /></span>
         <div><h3>暂无公开房间</h3><p>可以自己开一局，或粘贴好友发来的组队邀请。</p></div>
         <Link prefetch={false} href={prefix + "/tournaments#create-room"}><ArenaIcon name="plus" width="16" height="16" />开一局</Link>
       </div> : <div className={styles.list}>
         {rooms.slice(0, 6).map(room => {
           const count = room._count.players;
-          const open = count < TOURNAMENT_CAPACITY && isTournamentRegistrationWindowOpen(room.status, room.deadline, now);
+          const open = roomState(room, now) === "open";
           const href = `${prefix}/tournaments/${room.id}`;
           const expanded = expandedId === room.id;
           return <article className={`arena-room ${styles.room}`} key={room.id} data-open={open} data-expanded={expanded}>
@@ -121,7 +113,7 @@ export function HomeRoomBoard({
             <div className={styles.identity}>
               <div className={styles.roomTitle}>
                 <h3><Link prefetch={false} href={href}>{room.name}</Link></h3>
-                <span className={styles.status}>{availability(room, open)}</span>
+                <span className={styles.status}>{partySize && open && TOURNAMENT_CAPACITY - count === partySize ? "正好坐满" : availability(room, open)}</span>
               </div>
               {room.announcement && <p>{room.announcement}</p>}
             </div>

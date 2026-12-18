@@ -53,6 +53,7 @@ export class ResourceGovernor {
   private readonly subscriptionBucket = new AdmissionBucket();
   private readonly queued = new Map<string, Promise<unknown>>();
   private readonly order: string[] = [];
+  private readonly waiters = new Map<string, () => void>();
   private readonly lag = monitorEventLoopDelay({ resolution: 20 });
   private readonly rps = setting("RESOURCE_EXTERNAL_RPS", 30, 1, 10_000);
   private readonly burst = setting("RESOURCE_EXTERNAL_BURST", 30, 1, 10_000);
@@ -330,6 +331,24 @@ export class ResourceGovernor {
     if (delayMs) await delay(delayMs, signal);
   }
 
+  // Keep the owner at the head through shared-lease release. Only the next
+  // task needs a wakeup, even when many unique jobs are waiting for a turn.
+  private async waitForTurn(key: string, queuedAt: number, signal: AbortSignal): Promise<void> {
+    aborted(signal);
+    if (this.order[0] === key) return;
+    const deadline = queuedAt + setting("RESOURCE_INTERNAL_MAX_WAIT_SECONDS", 900, 1, 7_200) * 1_000;
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+      this.waiters.set(key, () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    this.waiters.delete(key);
+    aborted(signal);
+    if (Date.now() >= deadline || this.order[0] !== key) throw new Error("RESOURCE_QUEUE_TIMEOUT");
+  }
+
   run<T>(name: string, operation: () => Promise<T>): Promise<T> {
     if (this.isDraining()) return Promise.reject(new Error("PROCESS_DRAINING"));
     if (!this.enabled || workContext.getStore()) return operation();
@@ -350,11 +369,7 @@ export class ResourceGovernor {
       await Promise.resolve();
       const signal = this.root.signal;
       try {
-        while (this.active || this.order[0] !== key) {
-          aborted(signal);
-          if (Date.now() - queuedAt > setting("RESOURCE_INTERNAL_MAX_WAIT_SECONDS", 900, 1, 7_200) * 1_000) throw new Error("RESOURCE_QUEUE_TIMEOUT");
-          await delay(250, signal);
-        }
+        await this.waitForTurn(key, queuedAt, signal);
         await this.checkpoint("admission");
         let lease: Awaited<ReturnType<typeof acquireResourceLease>> = null;
         if (process.env.DATABASE_URL) {
@@ -366,7 +381,6 @@ export class ResourceGovernor {
             if (!lease) await delay(1_000, signal);
           }
         }
-        this.order.shift();
         this.active++;
         const started = Date.now();
         runtimeLog("task.started", { ...this.snapshot(), taskId: id, task: key, waitedMs: started - queuedAt, memory: process.memoryUsage() });
@@ -390,6 +404,7 @@ export class ResourceGovernor {
         this.queued.delete(key);
         const position = this.order.indexOf(key);
         if (position >= 0) this.order.splice(position, 1);
+        if (position === 0 && this.order.length) this.waiters.get(this.order[0])?.();
       }
     })();
     this.queued.set(key, promise);
@@ -398,6 +413,7 @@ export class ResourceGovernor {
 
   stop(): void {
     this.root.abort(new Error("PROCESS_SHUTDOWN"));
+    for (const wake of this.waiters.values()) wake();
     this.retireSubscriptions("shutdown", 0);
     if (this.timer) clearInterval(this.timer);
     this.lag.disable();

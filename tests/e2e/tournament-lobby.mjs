@@ -74,6 +74,7 @@ async function run(width, mobile) {
   const page = await context.newPage();
   const errors = [];
   const previewCodes = [], joined = [], created = [], cursors = [];
+  let newsReads = 0;
   let signedIn = true, lobbyState = "rooms", denyPreview = false, leases = 0, guestListings = 0;
   const lobbyPayload = () => ({
     tournaments: lobbyState === "empty" ? [] : [mine],
@@ -101,7 +102,7 @@ async function run(width, mobile) {
       if (resourcePage === "home") return respond({
         lease: { id: "home", userId: signedIn ? user.userId : null },
         immediate: {
-          "home.public-tournaments": { data: [training], version: "home-rooms" },
+          "home.public-tournaments": { data: [{ ...open, announcement: "八点开局，人齐喊一声。" }, { ...training, announcement: "练分路，打两局再散。" }, full, expired], version: "home-rooms" },
           "home.announcements": { data: [], version: "home-announcements" },
         },
       });
@@ -114,7 +115,10 @@ async function run(width, mobile) {
       });
     }
     if (url.pathname === "/api/resources/data") {
-      if (url.searchParams.get("leaseId") === "home") return respond({ data: [], version: "home-news" });
+      if (url.searchParams.get("leaseId") === "home") {
+        newsReads++;
+        return respond({ data: [], version: "home-news" });
+      }
       return respond({ data: lobbyPayload(), version: "lobby-fixture" });
     }
     if (url.pathname === "/api/tournaments" && request.method() === "GET") {
@@ -313,6 +317,35 @@ async function run(width, mobile) {
     await page.goto(base + homePath + "?from=invite");
     const homeCode = page.getByRole("textbox", { name: "房间号", exact: true });
     const enter = button(page, "进房");
+    const homeList = page.getByRole("region", { name: "公开房间" });
+    const homeParty = homeList.getByRole("radiogroup", { name: /同行人数/ });
+    await homeParty.waitFor();
+    await homeList.getByRole("status").filter({ hasText: "2 间可报 · 7 个空位" }).waitFor();
+    await assertViewportBounds(page, "home-hall");
+    if (mobile) {
+      const priorNewsReads = newsReads;
+      await page.waitForLoadState("networkidle");
+      assert.equal(newsReads, priorNewsReads, "hidden news does not consume a request");
+      await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).searchParams.get("resource") === "home.official-news"),
+        button(page, "消息").click(),
+      ]);
+      assert.equal(newsReads, priorNewsReads + 1, "the news loads on demand");
+      await button(page, "房间").click();
+      await page.setViewportSize({ width: 320, height: 720 });
+      await assertViewportBounds(page, "home-narrow");
+      await page.setViewportSize({ width, height: 844 });
+    }
+    await homeParty.getByRole("radio", { name: "4 人" }).check();
+    assert.equal(await homeList.getByRole("article").count(), 1);
+    await homeList.getByText("正好坐满").waitFor();
+    await button(page, "找公开局").click();
+    await button(page, "看席位").click();
+    await homeList.getByText("参战席位", { exact: false }).waitFor();
+    await button(page, "凭号进房").click();
+    await homeParty.getByRole("radio", { name: "5 人" }).check();
+    await button(page, "清除人数筛选").click();
+    assert.equal(await homeList.getByRole("article").count(), 4);
     const beforeGuestLookup = previewCodes.length;
     const seatToggle = page.getByRole("button", { name: new RegExp("查看" + training.name + "的席位") });
     await seatToggle.click();

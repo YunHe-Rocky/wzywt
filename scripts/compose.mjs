@@ -1,3 +1,4 @@
+import { archiveReuseMode, previousExport, publishArchive } from "./compose/archive-reuse.mjs";
 import { importCommand } from "./compose/import-local.mjs";
 import { spawnSync } from "node:child_process";
 import { assertDockerConfigPath, composeConfigReadEnvironment, createComposeEnvironment, emptyComposeEnvFile, loadDockerConfig, migrateDockerConfig, parseComposeEnvironment, withComposeInput } from "./compose/compose-config.mjs";
@@ -293,6 +294,7 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
         compose([...importing, "--dry-run"]);
         if (options.cleanupMode !== "--apply") return;
       }
+      const reuse = archiveReuseMode(config, storage);
       const deploying = options.action === "up" || options.action === "update";
       if (deploying) {
         compose(["build", "web", "cron", "migrate", "storage-init", ...(withOcr ? ["ocr"] : [])]);
@@ -351,12 +353,19 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
         checkMount(storage);
         backupDir = resolve(storage.backupPath, `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`);
         mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+        const previous = reuse === "off" ? undefined : previousExport(storage.backupPath, model.name, backupDir);
+        const archives = {};
         const save = (name, args) => {
           checkMount(storage);
           const partial = resolve(backupDir, `${name}.partial`);
           compose(args, { outputFile: partial });
           if (statSync(partial).size === 0) throw new Error(`Backup ${name} is empty; migration was not started.`);
-          renameSync(partial, resolve(backupDir, name));
+          if (name === "database.sql" || reuse === "off") renameSync(partial, resolve(backupDir, name));
+          else {
+            const result = publishArchive(backupDir, name, reuse, previous);
+            archives[name] = result;
+            log(`[compose] ${name}: ${result.method}, ${result.bytes} bytes`);
+          }
         };
         // Keep routine-export privileges inside the database container. The
         // selected database is a separate shell argument, never its old env value.
@@ -371,6 +380,7 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
           complete: true, createdAt: new Date().toISOString(), project: model.name,
           files: ["database.sql", "media.tar.gz", "hero-assets.tar.gz"],
           storageMode: storage.mode,
+          ...(reuse !== "off" && { archives }),
           mysqlMode: selected.mysql,
           remoteUploadVerified: false,
           note: "SQL, uploads/avatars and crawler hero/skin files. Complete means written to the filesystem; rclone remote upload is not verified. Keep the matching .env separately.",

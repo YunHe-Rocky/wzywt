@@ -95,6 +95,18 @@ test("internal jobs coalesce, queue in order and release their references after 
   governor.stop();
 });
 
+test("the next local job starts without polling, even with timeout timers frozen", async t => {
+  const governor = new ResourceGovernor({ capacity: healthyCapacity });
+  t.after(() => governor.stop());
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const events = [];
+  const jobs = Array.from({ length: 6 }, (_, i) => governor.run("fifo-" + i, async () => events.push(i)));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, [0, 1, 2, 3, 4, 5]);
+  await Promise.all(jobs);
+  assert.equal(governor.snapshot().queuedJobs, 0);
+});
+
 test("shutdown cancels pending jobs without pretending an active job has finished", async () => {
   const governor = new ResourceGovernor({ capacity: healthyCapacity });
   let release;

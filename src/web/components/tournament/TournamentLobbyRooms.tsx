@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { listTournaments } from "@/features/tournaments/client/api";
 import { protectedPageLoginRedirect } from "@/features/auth/redirect";
-import { isTournamentRegistrationWindowOpen, TOURNAMENT_CAPACITY } from "@/features/tournaments/model";
+import { PartyFilter, roomState, useRoomAvailability } from "./RoomAvailability";
+import { TOURNAMENT_CAPACITY } from "@/features/tournaments/model";
 import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
 
 type ListKind = "tournaments" | "publicTournaments";
@@ -26,17 +27,7 @@ export interface LobbyData {
 
 const stateLabels = { open: "报名中", full: "已满员", closed: "报名已截止", split: "已分队", finished: "已结束" };
 
-function roomState(room: LobbyRoom, now: number): keyof typeof stateLabels {
-  if (room.status === "completed") return "split";
-  if (room.status === "finished") return "finished";
-  if (room._count.players >= TOURNAMENT_CAPACITY) return "full";
-  return isTournamentRegistrationWindowOpen(room.status, room.deadline, now) ? "open" : "closed";
-}
-
 const deadlineFormat = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const partySizes = [0, 1, 2, 3, 4, 5];
-const partyStorageKey = "wzywt:lobby:party-size";
-
 function RoomFilter({ title, kind, value, onChange }: {
   title: string;
   kind: ListKind;
@@ -86,41 +77,11 @@ export function TournamentLobbyRooms({ initial, prefix, userId, previewCode, pen
   busy?: boolean;
 }) {
   const [data, setData] = useState(initial);
-  const [partySize, setPartySize] = useState(0);
+  const { now, partySize, chooseParty } = useRoomAvailability(data.publicTournaments, data.tournaments);
   const [queries, setQueries] = useState({ publicTournaments: "", tournaments: "" });
-  const [now, setNow] = useState(Date.now);
   const [loadingMore, setLoadingMore] = useState<ListKind | null>(null);
   const [failure, setFailure] = useState<{ kind: ListKind; message: string } | null>(null);
   const inFlight = useRef(false);
-
-  useEffect(() => {
-    try {
-      const saved = Number(sessionStorage.getItem(partyStorageKey));
-      if (partySizes.includes(saved)) setPartySize(saved);
-    } catch { /* The filter also works when browser storage is disabled. */ }
-  }, []);
-
-  function chooseParty(size: number) {
-    setPartySize(size);
-    try { sessionStorage.setItem(partyStorageKey, String(size)); } catch { /* Keep the in-memory selection. */ }
-  }
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const update = () => {
-      clearTimeout(timer);
-      const time = Date.now();
-      setNow(time);
-      let nextDeadline = Infinity;
-      for (const room of [...data.publicTournaments, ...data.tournaments]) {
-        if (roomState(room, time) === "open") nextDeadline = Math.min(nextDeadline, Date.parse(room.deadline));
-      }
-      if (Number.isFinite(nextDeadline)) timer = setTimeout(update, Math.min(nextDeadline - time + 1, 2_147_483_647));
-    };
-    update();
-    document.addEventListener("visibilitychange", update);
-    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", update); };
-  }, [data]);
 
   async function loadMore(kind: ListKind) {
     const cursor = data.nextCursors?.[kind];
@@ -178,15 +139,7 @@ export function TournamentLobbyRooms({ initial, prefix, userId, previewCode, pen
           {data[kind].length > 0 && <RoomFilter kind={kind} title={title} value={queries[kind]}
             onChange={value => setQueries(prev => ({ ...prev, [kind]: value }))} />}
         </div>
-        {isPublic && <div className="lobby-party-filter">
-          <p id="lobby-party-label">同行人数 <small>含自己</small></p>
-          <div role="radiogroup" aria-labelledby="lobby-party-label" className="lobby-party-options">
-            {partySizes.map(size => <label key={size}>
-              <input type="radio" name="lobby-party" checked={partySize === size} onChange={() => chooseParty(size)} />
-              <span>{size ? `${size} 人` : "不限"}</span>
-            </label>)}
-          </div>
-        </div>}
+        {isPublic && <PartyFilter partySize={partySize} onChange={chooseParty} />}
         {rows.length ? <ul className="lobby-room-list">
           {rows.map(({ room, state, free }) => {
             const canJoin = isPublic && state === "open";

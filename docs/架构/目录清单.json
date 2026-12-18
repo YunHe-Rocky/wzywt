@@ -1494,7 +1494,7 @@
     "目录": "src/web/components/tournament",
     "分类": "应用源码",
     "生命周期": "源码",
-    "直接文件数": 15,
+    "直接文件数": 16,
     "导读": "src/web/components/tournament/导读.md"
   },
   {
@@ -1683,7 +1683,7 @@
     "目录": "scripts/compose",
     "分类": "操作入口",
     "生命周期": "源码",
-    "直接文件数": 9,
+    "直接文件数": 10,
     "导读": "scripts/compose/导读.md"
   },
   {
@@ -1802,7 +1802,7 @@
     "目录": "tests/integration",
     "分类": "验证体系",
     "生命周期": "测试源码",
-    "直接文件数": 6,
+    "直接文件数": 7,
     "导读": "tests/integration/导读.md"
   },
   {

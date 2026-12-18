@@ -137,6 +137,7 @@ jobs:
           sed -i -e "s|^APP_RELEASE_ID=.*|APP_RELEASE_ID=ci-$GITHUB_SHA|" \
                  -e "s|^BIND_ADDRESS=.*|BIND_ADDRESS=$lan_ip|" \
                  -e 's|^PORT=.*|PORT=18001|' \
+                 -e 's|^COMPOSE_BACKUP_REUSE=.*|COMPOSE_BACKUP_REUSE=hardlink|' \
                  -e "s|^PUBLIC_ORIGIN=.*|PUBLIC_ORIGIN=$lan_origin|" .env
           echo "CI_LAN_ORIGIN=$lan_origin" >> "$GITHUB_ENV"
       - name: Validate Compose including optional OCR and OSS storage
@@ -185,7 +186,19 @@ jobs:
           node scripts/compose.mjs verify-media | tee "$src/verified.log"
           grep -F '[media-manifest] verified 2 objects' "$src/verified.log"
       - name: Back up and verify the same stack through the optional Node manager
-        run: node scripts/compose.mjs backup
+        run: |
+          node scripts/compose.mjs backup
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readdirSync, statSync, readFileSync } from 'node:fs';
+          const root = 'data/docker-backups/';
+          const [prev, next] = readdirSync(root).sort().slice(-2).map(dir => root + dir + '/');
+          const manifest = JSON.parse(readFileSync(next + 'manifest.json'));
+          assert.equal(manifest.complete, true);
+          assert.equal(manifest.archives['media.tar.gz'].method, 'hardlink');
+          assert.equal(statSync(prev + 'media.tar.gz').ino, statSync(next + 'media.tar.gz').ino);
+          assert.notEqual(statSync(prev + 'database.sql').ino, statSync(next + 'database.sql').ino);
+          NODE
       - name: Check the resumed release, desktop and mobile redirects, and LAN HTTP session cookie
         run: |
           node scripts/deployment/public-entry-smoke.mjs "$CI_LAN_ORIGIN" "ci-$GITHUB_SHA"
