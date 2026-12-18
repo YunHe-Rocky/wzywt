@@ -78,6 +78,7 @@ export class ResourceScheduler {
   private readonly now: () => number;
   private readonly createId: () => string;
   private readonly sweepTimer: ReturnType<typeof setInterval> | null;
+  private maintenanceDue = Infinity;
   private sweepInFlight: Promise<SweepResult> | null = null;
 
   constructor(options: ResourceSchedulerOptions = {}) {
@@ -114,7 +115,9 @@ export class ResourceScheduler {
   }
 
   async acquirePage(pageName: string, userId: number | null): Promise<LeaseResult> {
-    await this.sweep();
+    // Serialize with disposal, but never rescan all visitors for each new lease.
+    if (this.sweepInFlight) await this.sweepInFlight;
+    if (this.now() >= this.maintenanceDue) await this.sweep();
     const page = this.pages.get(pageName);
     if (!page) throw new ResourceSchedulerError("UNKNOWN_PAGE", "页面资源清单不存在");
     const protectedLease = page.requiresAuth || page.resources.some(({ name }) => this.resources.get(name)?.scope === "user");
@@ -135,6 +138,7 @@ export class ResourceScheduler {
       resourceKeys,
     };
     this.leases.set(id, lease);
+    this.maintenanceDue = Math.min(this.maintenanceDue, lease.expiresAt);
 
     for (const item of page.resources) {
       const entry = this.getOrCreateEntry(item.name, context);
@@ -150,6 +154,9 @@ export class ResourceScheduler {
         const entry = this.requireEntry(lease, item.name);
         return [item.name, await this.readEntry(entry, item.refreshOnAcquire)] as const;
       }));
+      if (this.leases.get(id) !== lease || lease.expiresAt <= this.now()) {
+        throw new ResourceSchedulerError("LEASE_NOT_FOUND", "页面租约不存在或已过期");
+      }
       return { lease: this.toLeaseSnapshot(lease), immediate: Object.fromEntries(values) };
     } catch (error) {
       this.releaseLeaseUnchecked(lease);
@@ -158,12 +165,19 @@ export class ResourceScheduler {
   }
 
   async getResource(leaseId: string, resourceName: string, actor: ResourceActor | null, refresh = false): Promise<ResourcePayload> {
-    await this.sweep();
     const lease = this.leases.get(leaseId);
-    if (!lease) throw new ResourceSchedulerError("LEASE_NOT_FOUND", "页面租约不存在或已过期");
+    if (!lease || lease.expiresAt <= this.now()) {
+      if (lease) this.releaseLeaseUnchecked(lease);
+      throw new ResourceSchedulerError("LEASE_NOT_FOUND", "页面租约不存在或已过期");
+    }
     this.assertLeaseAccess(lease, actor);
     const entry = this.requireEntry(lease, resourceName);
-    return this.readEntry(entry, refresh);
+    const payload = await this.readEntry(entry, refresh);
+    // A load can outlive logout, invalidation of the lease or its deadline.
+    if (this.leases.get(leaseId) !== lease || lease.expiresAt <= this.now()) {
+      throw new ResourceSchedulerError("LEASE_NOT_FOUND", "页面租约不存在或已过期");
+    }
+    return payload;
   }
 
   renewLease(leaseId: string, actor: ResourceActor | null): LeaseSnapshot {
@@ -213,14 +227,23 @@ export class ResourceScheduler {
 
   private async performSweep(reclaimIdle: boolean): Promise<SweepResult> {
     const now = this.now();
-    const expired = [...this.leases.values()].filter((lease) => lease.expiresAt <= now);
-    for (const lease of expired) this.releaseLeaseUnchecked(lease);
-    const result: SweepResult = { expiredLeases: expired.length, evicted: 0, emptyEntries: 0, failedDisposals: 0, remainingEntries: 0 };
+    this.maintenanceDue = Infinity;
+    let expiredLeases = 0;
+    for (const lease of this.leases.values()) {
+      if (lease.expiresAt <= now) {
+        this.releaseLeaseUnchecked(lease);
+        expiredLeases++;
+      } else this.maintenanceDue = Math.min(this.maintenanceDue, lease.expiresAt);
+    }
+    const result: SweepResult = { expiredLeases, evicted: 0, emptyEntries: 0, failedDisposals: 0, remainingEntries: 0 };
 
     for (const entry of this.entries.values()) {
       if (entry.leases.size || entry.loading || entry.idleSince === null) continue;
       if (entry.state !== "IDLE" && entry.state !== "COLD") continue;
-      if (entry.value && !reclaimIdle && now - entry.idleSince < entry.definition.idleTtlMs) continue;
+      if (entry.value && !reclaimIdle && now - entry.idleSince < entry.definition.idleTtlMs) {
+        this.maintenanceDue = Math.min(this.maintenanceDue, entry.idleSince + entry.definition.idleTtlMs);
+        continue;
+      }
       const hadValue = Boolean(entry.value);
       try {
         if (entry.value && entry.definition.dispose) await entry.definition.dispose(entry.value.data);
@@ -377,6 +400,7 @@ export class ResourceScheduler {
       if (entry.leases.size === 0 && entry.state !== "EVICTED") {
         entry.state = "IDLE";
         entry.idleSince = now;
+        this.maintenanceDue = Math.min(this.maintenanceDue, now + (entry.value ? entry.definition.idleTtlMs : 0));
       }
     }
     return true;

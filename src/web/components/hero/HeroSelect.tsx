@@ -22,14 +22,6 @@ interface Props {
   onChange: (heroId: string, heroName: string) => void;
 }
 
-let pinyinModule: typeof import("pinyin").default | null = null;
-async function getPinyin() {
-  if (!pinyinModule) {
-    pinyinModule = (await import("pinyin")).default;
-  }
-  return pinyinModule;
-}
-
 function fuzzyMatch(hero: Hero, query: string): boolean {
   if (!query) return true;
   const q = query.toLowerCase().trim();
@@ -43,32 +35,26 @@ function fuzzyMatch(hero: Hero, query: string): boolean {
   return false;
 }
 
-async function fuzzyMatchPinyin(hero: Hero, query: string): Promise<boolean> {
-  const q = query.toLowerCase().trim();
-
-  const pinyin = await getPinyin();
-
-  const pyInitials = pinyin(hero.name, { style: (pinyin as any).STYLE_FIRST_LETTER })
-    .map((item: string[]) => item[0])
-    .join("")
-    .toLowerCase();
-  if (pyInitials.includes(q)) return true;
-
-  const pyFull = pinyin(hero.name, { style: (pinyin as any).STYLE_NORMAL })
-    .map((item: string[]) => item[0])
-    .join("")
-    .toLowerCase();
-  if (pyFull.includes(q)) return true;
-
-  return false;
-}
-
 const NO_EXCLUSIONS: readonly number[] = [];
 
 export function HeroSelect({ roleType, value, onChange, excludedHeroIds = NO_EXCLUSIONS }: Props) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const { heroes: catalog, loading, error, refetch } = useHeroes();
+  const [warm, setWarm] = useState(false);
+  const active = open || Boolean(value);
+  const { heroes: catalog, loading, error, refetch } = useHeroes(undefined, undefined, active || warm);
+
+  // Keep one catalog for quick lane changes without leasing one for every
+  // unopened player slot or retaining an idle picker indefinitely.
+  useEffect(() => {
+    if (active) {
+      setWarm(true);
+      return;
+    }
+    if (!warm) return;
+    const timer = setTimeout(() => setWarm(false), 20_000);
+    return () => clearTimeout(timer);
+  }, [active, warm]);
   const heroes = useMemo(() => selectHeroesForLane(catalog.map(hero => ({
     heroId: hero.heroId ?? hero.id,
     name: hero.name,
@@ -95,6 +81,7 @@ export function HeroSelect({ roleType, value, onChange, excludedHeroIds = NO_EXC
   const portalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!open) return;
     function handleClick(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) {
         // 点击 portal 下拉内容时不关闭
@@ -104,7 +91,7 @@ export function HeroSelect({ roleType, value, onChange, excludedHeroIds = NO_EXC
     }
     document.addEventListener("mousedown", handleClick);
     return () => document.removeEventListener("mousedown", handleClick);
-  }, []);
+  }, [open]);
 
   const [pos, setPos] = useState({ top: 0, left: 0, width: 0, maxHeight: 320, sheet: false });
   useEffect(() => {
@@ -164,26 +151,36 @@ export function HeroSelect({ roleType, value, onChange, excludedHeroIds = NO_EXC
 
   const selectedHero = heroes.find((h) => String(h.heroId) === value);
 
-  const [pinyinMatches, setPinyinMatches] = useState<{ query: string; ids: number[] }>({ query: "", ids: [] });
-  const filtered = useMemo(() => availableHeroes.filter(hero => fuzzyMatch(hero, search)
-    || (pinyinMatches.query === search && pinyinMatches.ids.includes(hero.heroId))), [availableHeroes, search, pinyinMatches]);
-
+  const query = search.trim().toLowerCase();
+  const useSpelling = open && /^[a-z]+$/.test(query);
+  const [spellings, setSpellings] = useState<ReadonlyMap<number, string[]> | null>(null);
   useEffect(() => {
-    let cancelled = false;
-    // Keep catalog order even when a primary hero only matches via pinyin.
-    if (search.trim()) {
-      Promise.all(heroes.map(async (h) => {
-        if (fuzzyMatch(h, search)) return h.heroId;
-        const match = await fuzzyMatchPinyin(h, search);
-        return match ? h.heroId : null;
-      })).then((results) => {
-        if (!cancelled) {
-          setPinyinMatches({ query: search, ids: results.filter((id): id is number => id !== null) });
-        }
-      }).catch(() => { if (!cancelled) setPinyinMatches({ query: search, ids: [] }); });
+    if (!useSpelling) {
+      setSpellings(null);
+      return;
     }
+    let cancelled = false;
+    void import("pinyin-pro").then(({ pinyin }) => {
+      if (cancelled) return;
+      const index = new Map<number, string[]>();
+      for (const hero of heroes) {
+        const syllables = pinyin(hero.name, { type: "array", toneType: "none" });
+        index.set(hero.heroId, [
+          syllables.map(part => part[0]).join("").toLowerCase(),
+          syllables.join("").toLowerCase(),
+        ]);
+      }
+      setSpellings(index);
+    }).catch(() => {
+      if (!cancelled) setSpellings(null);
+    });
     return () => { cancelled = true; };
-  }, [heroes, search]);
+  }, [heroes, useSpelling]);
+
+  // Keep catalog order, including when a primary hero only matches by spelling.
+  const filtered = useMemo(() => availableHeroes.filter(hero => fuzzyMatch(hero, query)
+    || (useSpelling && spellings?.get(hero.heroId)?.some(value => value.includes(query)))),
+  [availableHeroes, query, spellings, useSpelling]);
 
   return (
     <div ref={ref} style={{ position: "relative", flex: 1 }}>

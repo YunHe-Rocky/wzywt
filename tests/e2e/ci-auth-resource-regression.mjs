@@ -24,11 +24,21 @@ function assertSafeTestDatabase() {
   }
 }
 
+function profileReady(page) {
+  return Promise.all(["roles", "heroes"].map(async name => {
+    const response = await page.waitForResponse(result =>
+      result.request().method() === "GET" && new URL(result.url()).pathname === "/api/users/me/" + name);
+    assert.equal(response.status(), 200, response.url());
+    await response.json();
+  }));
+}
+
 async function login(page, prefix) {
   await page.goto(`${baseUrl}${prefix}/login?redirect=${encodeURIComponent(`${prefix}/me?tab=history#recent`)}`, { waitUntil: "networkidle" });
   await page.locator("#username").fill(username);
   await page.locator("#password").fill(password);
   const loginResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/auth/login");
+  const initialProfile = profileReady(page);
   await page.getByRole("button", { name: "登录", exact: true }).click();
   const setCookie = await (await loginResponse).headerValue("set-cookie");
   // WebKit on Windows reports None even for addCookies({sameSite: "Lax"}).
@@ -36,6 +46,7 @@ async function login(page, prefix) {
   assert.match(setCookie || "", /;\s*SameSite=Lax(?:;|$)/i);
   await page.waitForURL((url) => !url.pathname.endsWith("/login"), { timeout: 15_000 });
   await page.getByRole("button", { name: "打开用户菜单" }).waitFor();
+  await initialProfile;
   await page.waitForLoadState("networkidle");
   assert.equal(new URL(page.url()).origin, baseUrl);
   assert.equal(new URL(page.url()).pathname, `${prefix}/me`);
@@ -46,13 +57,7 @@ async function login(page, prefix) {
   assert.equal(cookie.secure, process.env.DEPLOY_ENVIRONMENT !== "local", "session Secure must match the tested deployment mode");
   // Wait for the hydrated profile, including its data requests. networkidle
   // can precede hydration on WebKit and a subsequent goto aborts them.
-  const profileReads = ["roles", "heroes"].map(name => page.waitForResponse(response =>
-    response.request().method() === "GET" && new URL(response.url()).pathname === "/api/users/me/" + name));
-  await page.reload({ waitUntil: "networkidle" });
-  for (const response of await Promise.all(profileReads)) {
-    assert.equal(response.status(), 200, response.url());
-    await response.json();
-  }
+  await Promise.all([profileReady(page), page.reload({ waitUntil: "networkidle" })]);
   assert.equal((await (await page.context().request.get(`${baseUrl}/api/auth/me`)).json()).user?.username, username,
     "session must survive a page refresh");
 }
@@ -91,7 +96,10 @@ try {
   browser = await launchBrowser(profile);
   const context = await browser.newContext({ ...profile.options, locale: "zh-CN", reducedMotion: "reduce", ignoreHTTPSErrors: true });
   const page = await context.newPage();
-  page.on("pageerror", (error) => browserErrors.push(error.message));
+  page.on("pageerror", (error) => {
+    console.error(profile.name, new URL(page.url()).pathname, error.message);
+    browserErrors.push(error.message);
+  });
 
   const publicLeaseResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/resources/leases");
   await page.goto(baseUrl, { waitUntil: "networkidle" });
@@ -106,7 +114,10 @@ try {
   assert.equal(publicLease.userId, null, "anonymous homepage must receive a public resource lease");
 
   await login(page, profile.prefix);
+  const lobbyReady = page.waitForResponse(response => response.request().method() === "POST"
+    && new URL(response.url()).pathname === "/api/resources/leases");
   await page.goto(`${baseUrl}${profile.prefix}/tournaments`, { waitUntil: "networkidle" });
+  assert.equal((await (await lobbyReady).json()).lease?.page, "tournaments");
   await page.waitForURL((url) => url.pathname === `${profile.prefix}/tournaments`);
   await page.getByRole("heading", { name: "赛事大厅" }).waitFor();
 

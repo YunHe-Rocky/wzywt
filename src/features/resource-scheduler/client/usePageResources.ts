@@ -7,7 +7,7 @@ import { acquirePageLease, loadPageResource, releasePageLease, renewPageLease } 
 const RENEW_INTERVAL_MS = 30_000;
 const AUTH_IDENTITY_CHANGED_EVENT = "wzywt:auth-identity-changed";
 
-export function usePageResources(page: string) {
+export function usePageResources(page: string | null) {
   const [leaseId, setLeaseId] = useState<string | null>(null);
   const [immediate, setImmediate] = useState<Record<string, ResourcePayload>>({});
   const [loading, setLoading] = useState(true);
@@ -18,7 +18,17 @@ export function usePageResources(page: string) {
   const retry = useCallback(() => setGeneration((value) => value + 1), []);
 
   useEffect(() => {
+    if (page === null) {
+      setImmediate({});
+      setLeaseId(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
     const controller = new AbortController();
+    let renewing = false;
+    let acquiring = true;
     let stopped = false;
     let renewTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -39,9 +49,11 @@ export function usePageResources(page: string) {
 
     const renew = async (): Promise<void> => {
       const current = leaseRef.current;
-      if (stopped || !current) return;
+      if (stopped || renewing || !current) return;
+      clearRenewTimer();
+      renewing = true;
       try {
-        const result = await renewPageLease(current);
+        const result = await renewPageLease(current, controller.signal);
         if (stopped) return;
         if (!result.ok) {
           if (result.status === 410 || result.data.code === "LEASE_NOT_FOUND") {
@@ -60,6 +72,8 @@ export function usePageResources(page: string) {
         }
       } catch {
         if (!stopped) setError("页面资源续租失败，正在等待网络恢复");
+      } finally {
+        renewing = false;
       }
       scheduleRenew(renew);
     };
@@ -84,11 +98,13 @@ export function usePageResources(page: string) {
           setError(cause instanceof Error ? cause.message : "页面资源加载失败");
         }
       } finally {
+        acquiring = false;
         if (!stopped && !controller.signal.aborted) setLoading(false);
       }
     };
 
     const handleVisibility = () => {
+      if (stopped || acquiring) return;
       if (document.visibilityState === "hidden") {
         clearRenewTimer();
         return;
@@ -96,27 +112,45 @@ export function usePageResources(page: string) {
       if (leaseRef.current) void renew();
       else retry();
     };
-    const handleIdentityChanged = () => {
-      if (!protectedLeaseRef.current) return;
-      clearProtectedData();
-      setError("登录状态已变化，正在清理私有页面缓存");
-      retry();
-    };
-
-    document.addEventListener("visibilitychange", handleVisibility);
-    window.addEventListener(AUTH_IDENTITY_CHANGED_EVENT, handleIdentityChanged);
-    void acquire();
-
-    return () => {
+    const stop = () => {
+      if (stopped) return;
       stopped = true;
       controller.abort();
       clearRenewTimer();
-      document.removeEventListener("visibilitychange", handleVisibility);
-      window.removeEventListener(AUTH_IDENTITY_CHANGED_EVENT, handleIdentityChanged);
       const current = leaseRef.current;
       leaseRef.current = null;
       protectedLeaseRef.current = false;
       if (current) void releasePageLease(current).catch(() => undefined);
+    };
+    const handleIdentityChanged = () => {
+      // Logout invalidates the old identity. Don't acquire a new private
+      // lease while the router is still replacing this page with login.
+      stop();
+      setImmediate({});
+      setLeaseId(null);
+      setLoading(false);
+      setError("登录状态已变化，请重新登录或重试");
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && stopped) retry();
+    };
+    const handlePageHide = () => {
+      clearProtectedData();
+      stop();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener(AUTH_IDENTITY_CHANGED_EVENT, handleIdentityChanged);
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("pageshow", handlePageShow);
+    void acquire();
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener(AUTH_IDENTITY_CHANGED_EVENT, handleIdentityChanged);
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handlePageShow);
+      stop();
     };
   }, [generation, page, retry]);
 
@@ -124,6 +158,9 @@ export function usePageResources(page: string) {
     const current = leaseRef.current;
     if (!current) throw new Error("页面资源租约尚未就绪");
     const { ok, status, data } = await loadPageResource<T>(current, resource, { refresh, signal });
+    if (current !== leaseRef.current || signal?.aborted) {
+      throw new DOMException("页面资源租约已关闭", "AbortError");
+    }
     if (!ok) {
       if (status === 410 || data.code === "LEASE_NOT_FOUND") {
         setError("页面资源租约已失效，正在重新连接");

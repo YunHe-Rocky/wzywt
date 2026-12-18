@@ -151,16 +151,39 @@ jobs:
           mkdir -p "$src/media/post-videos/2026/12" "$src/avatars"
           path=post-videos/2026/12/ab-cd.mp4
           cp tools/promotional-video/yanwu-arena-promo-1080p.mp4 "$src/media/$path"
-          printf avatar > "$src/avatars/999_1.png"
+          # This is the isolated, freshly created CI database. The two records
+          # must be reported missing before copying, then both verified.
+          cp public/art/jade-guide.webp "$src/avatars/999_1.webp"
+          expected=$(sha256sum "$src/media/$path" | cut -d' ' -f1)
+          size=$(stat -c %s "$src/media/$path")
+          docker compose exec -T cron node --input-type=module - "$path" "$expected" "$size" <<'NODE'
+          import { runtimeEnvironment } from './docker/runtime-env.mjs';
+          import { PrismaClient } from '@prisma/client';
+          if (!process.env.APP_RELEASE_ID?.startsWith('ci-') || process.env.MYSQL_HOST !== 'mysql') throw Error('Expected the isolated CI stack');
+          Object.assign(process.env, runtimeEnvironment(process.env));
+          const db = new PrismaClient();
+          try {
+            const [, , videoStorageKey, sha256, size] = process.argv;
+            await db.user.create({ data: {
+              id: 999, username: 'ci_media_owner', passwordHash: 'disabled', avatar: '999_1.webp',
+              combatPosts: { create: { title: 'Import test', content: 'CI', videoStorageKey, originalFilename: 'ab-cd.mp4', mimeType: 'video/mp4', sha256, size: Number(size) } },
+            } });
+          } finally { await db.$disconnect(); }
+          NODE
+          if node scripts/compose.mjs verify-media > "$src/verify.log" 2>&1; then
+            echo 'Verification incorrectly accepted missing files'
+            exit 1
+          fi
+          grep -F '2 missing or inconsistent object(s)' "$src/verify.log"
           node scripts/compose.mjs import-local --from "$src/media" --avatars "$src/avatars"
           docker compose exec -T web test ! -f "/app/data/media/$path"
           node scripts/compose.mjs import-local --from "$src/media" --avatars "$src/avatars" --apply
-          expected=$(sha256sum "$src/media/$path" | cut -d' ' -f1)
           actual=$(docker compose exec -T web sha256sum "/app/data/media/$path" | cut -d' ' -f1)
           test "$actual" = "$expected"
-          docker compose exec -T web test -s /app/data/media/avatars/999_1.png
+          docker compose exec -T web test -s /app/data/media/avatars/999_1.webp
           node scripts/compose.mjs import-local --from "$src/media" --avatars "$src/avatars" --apply
-          node scripts/compose.mjs verify-media
+          node scripts/compose.mjs verify-media | tee "$src/verified.log"
+          grep -F '[media-manifest] verified 2 objects' "$src/verified.log"
       - name: Back up and verify the same stack through the optional Node manager
         run: node scripts/compose.mjs backup
       - name: Check the resumed release, desktop and mobile redirects, and LAN HTTP session cookie

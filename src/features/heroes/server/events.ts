@@ -34,6 +34,7 @@ function stopHubIfIdle(): void {
   if (hub.pollTimer) clearInterval(hub.pollTimer);
   hub.heartbeatTimer = null;
   hub.pollTimer = null;
+  hub.lastSnapshot = null;
 }
 
 function sendRaw(client: Client, payload: string): boolean {
@@ -65,8 +66,9 @@ function broadcast(data: unknown): void {
   for (const client of [...hub.clients]) sendEvent(client, data);
 }
 
-function sendSnapshot(client: Client, snapshot: MonitorSnapshot): void {
+function sendSnapshot(client: Client, snapshot: MonitorSnapshot, connected = false): void {
   const messages: unknown[] = [
+    ...(connected ? [{ type: "connected" }] : []),
     { type: "monitor-check", cycle: snapshot.sequence, results: snapshot.results },
   ];
   const changedModules = snapshot.results
@@ -90,7 +92,7 @@ async function pollSnapshot(): Promise<void> {
   hub.pollInFlight = true;
   try {
     const snapshot = await readLatestMonitorSnapshot();
-    if (!snapshot || snapshot.sequence === hub.lastSnapshot?.sequence) return;
+    if (!hub.clients.size || !snapshot || snapshot.sequence === hub.lastSnapshot?.sequence) return;
     hub.lastSnapshot = snapshot;
     for (const client of [...hub.clients]) sendSnapshot(client, snapshot);
   } catch (error) {
@@ -116,8 +118,10 @@ function startHub(): void {
 
 export function addClient(controller: Client): void {
   hub.clients.add(controller);
-  sendEvent(controller, { type: "connected" });
-  if (hub.lastSnapshot) sendSnapshot(controller, hub.lastSnapshot);
+  // Queue the initial handshake and cached payload together. A second enqueue
+  // before the first read would make a new client look like a stalled reader.
+  if (hub.lastSnapshot) sendSnapshot(controller, hub.lastSnapshot, true);
+  else sendEvent(controller, { type: "connected" });
   startHub();
 }
 

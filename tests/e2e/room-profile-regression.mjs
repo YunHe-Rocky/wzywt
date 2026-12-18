@@ -74,6 +74,7 @@ try {
     await page.goto(`${base}${prefix}/me`);
     await page.getByRole("button", { name: "打开英雄列表", exact: true }).waitFor();
     await assertViewportBounds(page, 'profile');
+    assert.equal(catalogRequests, 0, "unopened empty pickers must not lease a catalog");
     await page.getByRole("button", { name: "打开英雄列表", exact: true }).click();
     const search = page.getByRole("textbox", { name: "搜索英雄", exact: true });
     if (mobile) assert.equal(await search.evaluate(el => el === document.activeElement), false, "mobile picker must not summon keyboard");
@@ -94,6 +95,8 @@ try {
     await search.click(); assert.equal(await search.evaluate(el => el === document.activeElement), true);
     await search.fill("测试");
     assert.match(await page.getByRole("listbox", { name: "英雄候选列表" }).getByRole("option").first().innerText(), /主路测试/);
+    await search.fill("zhuluceshi");
+    await page.getByRole("option", { name: /主路测试/ }).waitFor();
     await search.fill("zlcs");
     await page.getByRole("option", { name: /主路测试/ }).waitFor();
     assert.match(await page.getByRole("listbox", { name: "英雄候选列表" }).getByRole("option").first().innerText(), /主路测试/, "pinyin match preserves primary-lane priority");
