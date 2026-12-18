@@ -1,8 +1,4 @@
 [
-  "src/app/api/auth/change-password/route.ts",
-  "src/app/api/auth/login/route.ts",
-  "src/app/api/auth/me/route.ts",
-  "src/app/api/auth/reset-password/route.ts",
   "src/app/api/health/route.ts",
   "src/app/api/me/avatar/route.ts",
   "src/app/api/me/profile/route.ts",

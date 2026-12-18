@@ -8,9 +8,12 @@ import { getCurrentUser } from "@/features/auth/client/api";
 import { protectedPageLoginRedirect } from "@/features/auth/redirect";
 import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
 import { DeleteAccountModal } from "@/web/components/auth/DeleteAccountModal";
+import dynamic from "next/dynamic";
 import { SecurityQuestionModal } from "@/web/components/auth/SecurityQuestionModal";
 import { UserAvatar } from "@/web/components/ui/UserAvatar";
 import { mainSections, QuickNavigation } from "./QuickNavigation";
+
+const RecoverySettings = dynamic(() => import("@/web/components/auth/RecoverySettings").then(mod => mod.RecoverySettings));
 
 function loginAddress() {
   return protectedPageLoginRedirect(window.location.pathname + window.location.search + window.location.hash);
@@ -41,7 +44,7 @@ export function Header() {
   const home = prefix || "/";
   const { user, loaded, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [dialog, setDialog] = useState<"password" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"password" | "recovery" | "delete" | null>(null);
   const [securityQuestion, setSecurityQuestion] = useState("");
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -65,15 +68,15 @@ export function Header() {
 
   useEffect(() => {
     if (!user || dialog !== "password") return;
-    let active = true;
-    setSecurityQuestion("");
-    getCurrentUser().then(({ data }) => {
-      if (active) setSecurityQuestion(data.user?.securityQuestion || "");
-    }).catch(() => undefined);
-    return () => { active = false; };
+    const controller = new AbortController();
+    setSecurityQuestion("正在读取问题…");
+    getCurrentUser(controller.signal).then(({ data }) => {
+      if (!controller.signal.aborted) setSecurityQuestion(data.user?.securityQuestion || "请先在用户菜单中设置安全问题");
+    }).catch(() => { if (!controller.signal.aborted) setSecurityQuestion("读取失败，请重新打开窗口"); });
+    return () => controller.abort();
   }, [user, dialog]);
 
-  function openDialog(next: "password" | "delete") {
+  function openDialog(next: "password" | "recovery" | "delete") {
     setMenuOpen(false);
     setDialog(next);
   }
@@ -116,6 +119,7 @@ export function Header() {
                   <Link prefetch={false} href={prefix + "/combat"}>演武动态</Link>
                   {user.role === "admin" && <Link prefetch={false} href={prefix + "/admin"}>后台管理</Link>}
                   <button type="button" onClick={() => openDialog("password")}>修改密码</button>
+                  <button type="button" onClick={() => openDialog("recovery")}>设置安全问题</button>
                   {user.role !== "admin" && <button type="button" onClick={() => openDialog("delete")}>注销账户</button>}
                   <button type="button" onClick={() => { setMenuOpen(false); void logout(); }}>退出登录</button>
                 </div>}
@@ -124,6 +128,7 @@ export function Header() {
         </div>
       </div>
     </header>
+    {user && dialog === "recovery" && <RecoverySettings onClose={closeDialog} />}
     <SecurityQuestionModal question={securityQuestion} open={dialog === "password"} onClose={closeDialog} />
     <DeleteAccountModal open={dialog === "delete"} onClose={closeDialog} />
   </>;

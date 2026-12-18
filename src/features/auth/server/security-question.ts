@@ -1,19 +1,9 @@
+import { verifyAccountProof, updateCredentials } from "@/features/auth/server/credentials";
 import { prisma } from "@/lib/db";
 import { hashPassword } from "@/lib/auth";
 import { consumeQuestionLimit, RateLimitError } from "@/lib/auth-rate-limit";
-import { normalizeAuthUsername, normalizeSecurityAnswer } from "@/features/auth/model";
+import { type SessionIdentitySnapshot, PRESET_QUESTIONS, normalizeAuthUsername, normalizeSecurityAnswer } from "@/features/auth/model";
 import { ServiceError } from "@/lib/service-error";
-
-const PRESET_QUESTIONS = [
-  "你的出生城市是？",
-  "你母亲的名字是？",
-  "你父亲的名字是？",
-  "你第一只宠物的名字是？",
-  "你最喜欢的电影角色是？",
-  "你的小学名称是？",
-  "你最好的朋友的名字是？",
-  "你的座右铭是？",
-];
 
 export async function lookupQuestion(username: unknown, ip: string) {
   const normalized = normalizeAuthUsername(username);
@@ -34,7 +24,7 @@ export async function lookupQuestion(username: unknown, ip: string) {
   return { question: user.securityQuestion };
 }
 
-export async function setSecurityQuestion(userId: number, body: Record<string, unknown>) {
+export async function setSecurityQuestion(session: SessionIdentitySnapshot, body: Record<string, unknown>) {
   const securityQuestion = typeof body.securityQuestion === "string" ? body.securityQuestion : "";
   const customQuestion = typeof body.customQuestion === "string" ? body.customQuestion : "";
   const securityAnswer = normalizeSecurityAnswer(body.securityAnswer);
@@ -54,17 +44,10 @@ export async function setSecurityQuestion(userId: number, body: Record<string, u
     finalQuestion = securityQuestion;
   }
 
-  const securityAnswerHash = await hashPassword(securityAnswer.trim());
-
-  const updated = await prisma.user.update({
-    where: { id: userId },
-    data: {
-      securityQuestion: finalQuestion,
-      securityAnswerHash,
-      sessionVersion: { increment: 1 },
-    },
-    select: { sessionVersion: true },
+  const owner = await verifyAccountProof(session, "password", body.currentPassword);
+  const sessionVersion = await updateCredentials(owner, {
+    securityQuestion: finalQuestion,
+    securityAnswerHash: await hashPassword(securityAnswer),
   });
-
-  return { question: finalQuestion, sessionVersion: updated.sessionVersion };
+  return { question: finalQuestion, sessionVersion };
 }

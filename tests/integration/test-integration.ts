@@ -12,6 +12,9 @@ import { ServiceError } from "@/lib/service-error";
 import { addPower, removePower, savePreferences, getPreferences } from "@/features/profile/server/preferences";
 import { publishedChangelog } from "@/features/announcements/server/service";
 import { ROLES } from "@/core/game";
+import { completePasswordReset } from "@/features/auth/server/reset-password";
+import { updateCredentials } from "@/features/auth/server/credentials";
+import { createPasswordResetToken } from "@/lib/auth-rate-limit";
 
 function assertSafeIntegrationDatabase(): void {
   if (process.env.ALLOW_INTEGRATION_TEST_DATABASE !== "1") {
@@ -414,7 +417,24 @@ try {
 
   const disposable = await prisma.user.create({ data: { username: `${prefix}_disposable`, passwordHash: "integration-test" } });
   userIds.push(disposable.id);
-  assert.equal((await deleteUserAndOwnedTournaments(disposable.id)).mode, "deleted");
+  const pending = await createPasswordResetToken(disposable.id, disposable.sessionVersion);
+  const nextVersion = await updateCredentials({ id: disposable.id, sessionVersion: disposable.sessionVersion }, {
+    securityQuestion: "CI", securityAnswerHash: "integration-fixture",
+  });
+  const replacement = { newPassword: "fixture-new-password", confirmPassword: "fixture-new-password" };
+  const ip = prefix + "_fixture";
+  await assert.rejects(() => completePasswordReset({ ...replacement, resetToken: pending }, ip),
+    (error: unknown) => error instanceof ServiceError && error.code === "VALIDATION_ERROR");
+  await assert.rejects(() => createPasswordResetToken(disposable.id, disposable.sessionVersion),
+    (error: unknown) => error instanceof ServiceError && error.code === "INVALID_CREDENTIALS");
+  const resetToken = await createPasswordResetToken(disposable.id, nextVersion);
+  const results = await Promise.allSettled([1, 2].map(() => completePasswordReset({ ...replacement, resetToken }, ip)));
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1, "a reset token must work exactly once");
+  assert.ok(results.some(result => result.status === "rejected" && result.reason instanceof ServiceError && result.reason.code === "VALIDATION_ERROR"));
+  const changed = await prisma.user.findUniqueOrThrow({ where: { id: disposable.id } });
+  assert.equal(changed.sessionVersion, nextVersion + 1);
+  await assert.rejects(() => deleteUserAndOwnedTournaments(disposable.id, nextVersion));
+  assert.equal((await deleteUserAndOwnedTournaments(disposable.id, changed.sessionVersion)).mode, "deleted");
   assert.equal(await prisma.user.findUnique({ where: { id: disposable.id } }), null);
 
   console.log("Capacity, split, match state/correction/account lifecycle, combat post, and tactic integration tests passed.");
@@ -426,6 +446,7 @@ try {
   await prisma.adminOperation.deleteMany({ where: { tournamentId: { in: tournamentIds } } });
   await prisma.internalMatch.deleteMany({ where: { tournamentId: { in: tournamentIds } } });
   await prisma.tournament.deleteMany({ where: { id: { in: tournamentIds } } });
+  await prisma.passwordResetToken.deleteMany({ where: { userId: { in: userIds } } });
   await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   await prisma.hero.deleteMany({ where: { heroId: { in: heroIds } } });
   await prisma.$disconnect();

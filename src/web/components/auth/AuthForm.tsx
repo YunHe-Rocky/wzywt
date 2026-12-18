@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
-import { AUTH_PASSWORD_MIN_LENGTH, AUTH_USERNAME_MIN_LENGTH, passwordValidationError } from "@/features/auth/model";
+import { PRESET_QUESTIONS, AUTH_PASSWORD_MIN_LENGTH, AUTH_USERNAME_MIN_LENGTH, passwordValidationError } from "@/features/auth/model";
 import { useToast } from "@/web/components/ui/Toast";
 import { FeaturePortal } from "@/web/components/ui/FeaturePortal";
 import { GlassShatter } from "./GlassShatter";
@@ -15,12 +15,6 @@ import {
   resetPassword,
   submitAuthentication,
 } from "@/features/auth/client/api";
-
-const PRESET_QUESTIONS = [
-  "你的出生城市是？", "你母亲的名字是？", "你父亲的名字是？",
-  "你第一只宠物的名字是？", "你最喜欢的电影角色是？",
-  "你的小学名称是？", "你最好的朋友的名字是？", "你的座右铭是？",
-];
 
 const EyeIcon = ({ open }: { open: boolean }) => (
   <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">

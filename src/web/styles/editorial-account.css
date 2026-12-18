@@ -108,7 +108,9 @@
 .account-submit:hover:not(:disabled) { background: var(--accent-hover); }
 .account-submit:disabled { opacity: .65; cursor: wait; }
 .account-error { margin: 0; padding: 10px 12px; border-radius: 8px; background: #fff0eb; color: #a12d1f; font-size: .875rem; overflow-wrap: anywhere; }
-.account-recovery.modal-card, .account-security-dialog.modal-card {
+.recovery-settings { margin: auto; width: 460px; }
+.recovery-settings::backdrop { background: #0b2c2a99; }
+.account-recovery.modal-card, .account-security-dialog.modal-card, dialog.recovery-settings {
   max-width: min(92vw,460px); max-height: calc(100dvh - 24px); overflow: auto; overflow-wrap: anywhere;
   padding: clamp(16px,3vw,28px); color: var(--text); background: var(--bg-card); border: 1px solid var(--border-light);
   border-radius: 16px; backdrop-filter: none; box-shadow: 0 12px 44px #12363226;

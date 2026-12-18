@@ -60,12 +60,12 @@ export async function changeAccount(actorId: number, id: number, { role, banned 
 
   const { sessionVersion } = await editableAccount(actorId, id);
   try {
-    const user = await prisma.user.update({
+    const [user] = await prisma.$transaction([prisma.user.update({
       // A concurrent promotion or deactivation must invalidate the prior read.
       where: { id, sessionVersion, role: "user", isTemporary: false, deletedAt: null },
       data: { role, banned, sessionVersion: { increment: 1 } },
       select: { id: true, username: true, role: true, banned: true },
-    });
+    }), prisma.passwordResetToken.deleteMany({ where: { userId: id } })]);
     return { ok: true, user };
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {

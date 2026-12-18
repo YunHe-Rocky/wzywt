@@ -62,6 +62,33 @@ async function login(page, prefix) {
     "session must survive a page refresh");
 }
 
+async function changeRecoveryQuestion(page, context) {
+  const prior = await request.newContext({ storageState: await context.storageState(), ignoreHTTPSErrors: true });
+  try {
+    assert.equal((await (await prior.get(baseUrl + "/api/auth/me")).json()).user?.username, username);
+    const bad = await prior.post(baseUrl + "/api/auth/security-question", {
+      data: { securityQuestion: "你的出生城市是？", securityAnswer: "不应被保存" },
+    });
+    assert.equal(bad.status(), 400, "an authenticated cookie alone cannot change the recovery question");
+    await page.getByRole("button", { name: "打开用户菜单" }).click();
+    await page.getByRole("button", { name: "设置安全问题", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "设置安全问题" });
+    await dialog.getByLabel("当前密码").fill(password);
+    await dialog.getByLabel("新安全问题").selectOption("__custom__");
+    await dialog.getByLabel("自定义问题").fill("CI recovery question");
+    await dialog.getByLabel("新安全答案").fill("fixture-answer");
+    const save = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/auth/security-question");
+    await dialog.getByRole("button", { name: "保存安全问题" }).click();
+    assert.equal((await save).status(), 200);
+    await dialog.waitFor({ state: "hidden" });
+    const refreshed = await context.request.get(baseUrl + "/api/auth/me");
+    assert.equal((await refreshed.json()).user?.securityQuestion, "CI recovery question");
+    assert.equal((await (await prior.get(baseUrl + "/api/auth/me")).json()).user, null, "the previous cookie must be invalidated");
+  } finally {
+    await prior.dispose();
+  }
+}
+
 async function assertPrivateDenied(client, leaseId) {
   const data = await client.get(`${baseUrl}/api/resources/data`, { params: { leaseId, resource: "tournaments.lobby" } });
   const renew = await client.patch(`${baseUrl}/api/resources/leases`, { data: { leaseId } });
@@ -170,6 +197,7 @@ try {
   await login(page, profile.prefix);
   const afterRelogin = await context.request.get(`${baseUrl}/api/auth/me`);
   assert.equal((await afterRelogin.json()).user?.username, username, "re-login must establish a fresh session");
+  await changeRecoveryQuestion(page, context);
   const revokedLease = await acquirePrivate(context.request);
   assert.equal((await context.request.get(`${baseUrl}/api/resources/data`, { params: { leaseId: revokedLease, resource: "tournaments.lobby" } })).status(), 200);
   await prisma.user.update({ where: { username }, data: { sessionVersion: { increment: 1 } } });

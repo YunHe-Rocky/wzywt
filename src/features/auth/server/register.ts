@@ -1,14 +1,9 @@
 import { Prisma } from "@prisma/client";
-import { normalizeAuthUsername, normalizeSecurityAnswer, passwordValidationError } from "@/features/auth/model";
+import { PRESET_QUESTIONS, normalizeAuthUsername, normalizeSecurityAnswer, passwordValidationError } from "@/features/auth/model";
 import { hashPassword } from "@/lib/auth";
 import { consumeRegistrationLimits, RateLimitError } from "@/lib/auth-rate-limit";
 import { prisma } from "@/lib/db";
 import { ServiceError } from "@/lib/service-error";
-
-const PRESET_QUESTIONS = [
-  "你的出生城市是？", "你母亲的名字是？", "你父亲的名字是？", "你第一只宠物的名字是？",
-  "你最喜欢的电影角色是？", "你的小学名称是？", "你最好的朋友的名字是？", "你的座右铭是？",
-];
 
 export interface RegistrationInput {
   username: string;
