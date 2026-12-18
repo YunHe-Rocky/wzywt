@@ -33,6 +33,11 @@ function streamingRequest(chunks: Uint8Array[], contentType: string): Request {
 async function testRequestLimits(): Promise<void> {
   const valid = streamingRequest([new TextEncoder().encode('{"ok":true}')], "application/json");
   assert.deepEqual(await readJsonRequest(valid, 32), { ok: true });
+  for (const type of ["text/plain", "application/x-www-form-urlencoded", "application/json-invalid"]) {
+    const result = await tryReadJsonRequest(streamingRequest([new TextEncoder().encode("{}")], type));
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.response.status, 415);
+  }
   for (const payload of ["null", "[]", "true", "1", '"text"']) {
     const result = await tryReadJsonRequest(streamingRequest([new TextEncoder().encode(payload)], "application/json"));
     assert.equal(result.ok, false, `object API must reject ${payload} before a handler destructures it`);

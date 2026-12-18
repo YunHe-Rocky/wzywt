@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 async function handlePOST(request: NextRequest) {
   try {
-    const body = await tryReadJsonRequest<{ page?: unknown }>(request);
+    const body = await tryReadJsonRequest<{ page?: unknown }>(request, 1024);
     if (!body.ok) return body.response;
     if (typeof body.value.page !== "string") return NextResponse.json({ error: "页面名称无效" }, { status: 400 });
     const auth = await authenticate();
@@ -22,7 +22,7 @@ async function handlePOST(request: NextRequest) {
 
 async function handlePATCH(request: NextRequest) {
   try {
-    const body = await tryReadJsonRequest<{ leaseId?: unknown }>(request);
+    const body = await tryReadJsonRequest<{ leaseId?: unknown }>(request, 1024);
     if (!body.ok) return body.response;
     if (typeof body.value.leaseId !== "string") return NextResponse.json({ error: "租约 ID 无效" }, { status: 400 });
     const auth = await authenticate();
@@ -36,7 +36,7 @@ async function handlePATCH(request: NextRequest) {
 
 async function handleDELETE(request: NextRequest) {
   try {
-    const body = await tryReadJsonRequest<{ leaseId?: unknown }>(request);
+    const body = await tryReadJsonRequest<{ leaseId?: unknown }>(request, 1024);
     if (!body.ok) return body.response;
     if (typeof body.value.leaseId !== "string") return NextResponse.json({ error: "租约 ID 无效" }, { status: 400 });
     const auth = await authenticate();

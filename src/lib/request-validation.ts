@@ -71,6 +71,10 @@ function createLimitedBodyRequest(request: Request, maxBytes: number): Request {
 
 export async function readJsonRequest(request: Request, maxBytes = 256 * 1024): Promise<unknown> {
   try {
+    const type = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+    if (type !== "application/json" && !/^application\/[\w.-]+\+json$/.test(type ?? "")) {
+      throw new ServiceError("UNSUPPORTED_MEDIA_TYPE", "请使用 application/json 提交数据");
+    }
     const text = await createLimitedBodyRequest(request, maxBytes).text();
     if (!text.trim()) throw new ServiceError("VALIDATION_ERROR", "JSON 请求体不能为空");
     return JSON.parse(text) as unknown;

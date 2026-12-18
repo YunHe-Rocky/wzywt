@@ -5,7 +5,7 @@ import { mkdtemp, unlink, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pollYunaxis, yunaxisBudget } from "../../src/lib/yunaxis-budget.mjs";
-import { startYunaxis } from "../../scripts/runtime/yunaxis.mjs";
+import { startYunaxis } from "../../src/lib/yunaxis-client.mjs";
 import { ResourceGovernor } from "../../src/lib/resource-governor.ts";
 
 process.env.DATABASE_URL = "";

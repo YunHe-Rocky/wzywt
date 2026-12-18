@@ -17,7 +17,37 @@ function isPublicPath(path: string): boolean {
 function isProtectedPath(path: string): boolean {
   return PROTECTED_PREFIXES.some((p) => matchesPath(path, p));
 }
-const PUBLIC_API = ["/api/health", "/api/auth", "/api/official-news", "/api/announcements", "/api/changelog", "/api/tournaments/public", "/api/heroes", "/api/equipment", "/api/resources"];
+const PUBLIC_READ = new Set([
+  "/api/health", "/api/auth/me", "/api/auth/security-question", "/api/official-news", "/api/announcements",
+  "/api/changelog", "/api/tournaments/public", "/api/heroes", "/api/heroes/watch", "/api/equipment",
+  "/api/resources/data", "/api/resources/leases",
+]);
+const PUBLIC_POST = new Set(["/api/auth/login", "/api/auth/logout", "/api/auth/register", "/api/auth/reset-password"]);
+
+function publicApi(path: string, method: string) {
+  if (method === "GET" || method === "HEAD") {
+    return PUBLIC_READ.has(path) || /^\/api\/(?:heroes|equipment)\/[1-9]\d{0,9}$/.test(path)
+      || /^\/api\/heroes\/assets\/(?:images|skins\/[1-9]\d*)\/[\w.-]+$/.test(path);
+  }
+  // A public lease may be acquired, renewed and released by an anonymous visitor.
+  // The scheduler still checks actor ownership for private leases.
+  return (method === "POST" && PUBLIC_POST.has(path))
+    || (path === "/api/resources/leases" && ["POST", "PATCH", "DELETE"].includes(method));
+}
+
+function trustedWrite(req: NextRequest) {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return true;
+  const site = req.headers.get("sec-fetch-site");
+  const origin = req.headers.get("origin");
+  if (site === "cross-site" || site === "same-site") return false;
+  if (origin === null) return true; // CLI and internal clients may omit Origin.
+  try {
+    const expected = process.env.PUBLIC_ORIGIN || (process.env.NODE_ENV !== "production" ? req.nextUrl.origin : "");
+    return origin === parsePublicOrigin(expected);
+  } catch {
+    return false;
+  }
+}
 const STATIC_PREFIXES = ["/_next", "/public", "/art", "/fonts"];
 const STATIC_FILES = new Set(["/favicon.ico", "/robots.txt", "/sitemap.xml"]);
 const SESSION_COOKIE = "wzyt_session";
@@ -64,11 +94,13 @@ function routeRequest(req: NextRequest) {
 
   // Allow API routes (no mobile redirect)
   if (pathname.startsWith("/api/")) {
-    // Auth check for protected APIs
-    if (!PUBLIC_API.some((p) => matchesPath(pathname, p))) {
-      if (!req.cookies.has(SESSION_COOKIE)) {
-        return NextResponse.json({ error: "请先登录" }, { status: 401 });
-      }
+    if (!trustedWrite(req)) {
+      return NextResponse.json({ error: "请求来源与站点不一致", code: "ORIGIN_REJECTED" },
+        { status: 403, headers: { "Cache-Control": "no-store" } });
+    }
+    if (!publicApi(pathname, req.method) && !req.cookies.get(SESSION_COOKIE)?.value) {
+      return NextResponse.json({ error: "请先登录", code: "UNAUTHENTICATED" },
+        { status: 401, headers: { "Cache-Control": "no-store" } });
     }
     return NextResponse.next();
   }
@@ -133,5 +165,5 @@ export function middleware(req: NextRequest) {
 
 export const config = {
   runtime: "nodejs",
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:ico|png|jpg|jpeg|webp|avif|svg|css|js)).*)"],
+  matcher: ["/api/:path*", "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:ico|png|jpg|jpeg|webp|avif|svg|css|js)).*)"],
 };

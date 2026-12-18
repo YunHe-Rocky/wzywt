@@ -13,7 +13,7 @@ async function handlePOST(req: NextRequest) {
   if (!auth.ok) return NextResponse.json({ error: auth.code === "BANNED" ? "账户已被封禁" : "请先登录" }, { status: auth.code === "BANNED" ? 403 : 401 });
   const { userId } = auth.user;
 
-  const body = await tryReadJsonRequest<Record<string, unknown>>(req);
+  const body = await tryReadJsonRequest<Record<string, unknown>>(req, 4096);
   if (!body.ok) return body.response;
   const answer = normalizeSecurityAnswer(body.value.answer);
   const newPassword = typeof body.value.newPassword === "string" ? body.value.newPassword : "";

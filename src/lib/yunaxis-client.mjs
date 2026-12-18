@@ -1,16 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { pollYunaxis } from "../../src/lib/yunaxis-budget.mjs";
-import { runtimeLog } from "../../src/lib/runtime-logging.mjs";
+import { pollYunaxis } from "./yunaxis-budget.mjs";
+import { runtimeLog } from "./runtime-logging.mjs";
 
 // The optional SDK is installed outside the application release. Local-only
 // deployments never load gRPC and need neither a daemon nor additional packages.
 async function loadClient(prefix) {
-  const module = prefix
+  const location = prefix
     ? pathToFileURL(join(prefix, "node_modules/@yunaxis/sdk/client.mjs")).href
     : "@yunaxis/sdk";
-  return (await import(module)).Client;
+  return (await import(location)).Client;
 }
 
 export async function startYunaxis(env = process.env, load = loadClient) {

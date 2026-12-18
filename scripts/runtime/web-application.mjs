@@ -1,4 +1,4 @@
-import { startYunaxis } from "./yunaxis.mjs";
+import { startYunaxis } from "../../src/lib/yunaxis-client.mjs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";

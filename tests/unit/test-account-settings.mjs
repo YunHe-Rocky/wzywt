@@ -10,7 +10,16 @@ import authModel from "../../src/features/auth/model.ts";
 function route(name) {
   const updates = [];
   const session = { sessionVersion: 1, saved: 0, async save() { this.saved++; } };
+  class ServiceError extends Error {
+    constructor(code, message) { super(message); this.code = code; }
+  }
   const dependencies = {
+    "@/lib/service-error": { ServiceError },
+    "@/lib/auth-rate-limit": { getRequestIp: () => "127.0.0.1", consumeQuestionLimit: async () => {} },
+    "@/lib/api-errors": { apiErrorResponse(error) {
+      if (!(error instanceof ServiceError)) throw error;
+      return Response.json({ error: error.message }, { status: error.code === "NOT_FOUND" ? 404 : 400 });
+    } },
     "@/lib/request-capacity": { withRequestCapacity: handler => handler },
     "next/server": { NextResponse: Response },
     "@/lib/db": { prisma: { user: {
@@ -18,15 +27,16 @@ function route(name) {
       async update(query) { updates.push(query); return { sessionVersion: 2 }; },
     } } },
     "@/lib/auth": {
+      async requireAuth() { return { userId: 7 }; },
       async authenticate() { return { ok: true, user: { userId: 7 } }; },
       hashPassword: value => bcrypt.hash(value, 4),
       verifyPassword: (value, hash) => bcrypt.compare(value, hash),
     },
     "@/lib/session": { async getSession() { return session; } },
-    "@/lib/request-validation": { async tryReadJsonRequest(req) { return { ok: true, value: await req.json() }; } },
+    "@/lib/request-validation": { readJsonRequest: req => req.json(), async tryReadJsonRequest(req) { return { ok: true, value: await req.json() }; } },
     "@/features/auth/model": authModel,
   };
-  const file = new URL("../../src/app/api/auth/" + name + "/route.ts", import.meta.url);
+  function load(file) {
   const compiled = ts.transpileModule(readFileSync(file, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
@@ -35,6 +45,10 @@ function route(name) {
     assert.ok(id in dependencies, "unmocked dependency " + id);
     return dependencies[id];
   } }, { filename: file.pathname });
+  return exports;
+  }
+  dependencies["@/features/auth/server/security-question"] = load(new URL("../../src/features/auth/server/security-question.ts", import.meta.url));
+  const exports = load(new URL("../../src/app/api/auth/" + name + "/route.ts", import.meta.url));
   return { updates, session, post: body => exports.POST(new Request("http://localhost/api/auth/" + name, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   })) };

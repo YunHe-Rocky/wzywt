@@ -1,4 +1,5 @@
 import "@/features/cron/load-env";
+import { startYunaxis } from "@/lib/yunaxis-client.mjs";
 import cron, { type ScheduledTask } from "node-cron";
 import { syncHeroes } from "@/features/heroes/server/sync";
 import { downloadAllImages } from "@/features/heroes/server/download-images";
@@ -123,7 +124,17 @@ export interface CronWorker {
   stop(): Promise<void>;
 }
 
-export function startCronWorker(): CronWorker {
+export async function startCronWorker(): Promise<CronWorker> {
+  const disconnect = await startYunaxis();
+  try {
+    return registerCronTasks(disconnect);
+  } catch (error) {
+    disconnect();
+    throw error;
+  }
+}
+
+function registerCronTasks(disconnect: () => void): CronWorker {
   process.env.APP_ROLE = "cron";
   resourceGovernor.start("cron");
   console.log("[cron] Starting cron jobs...");
@@ -184,6 +195,7 @@ export function startCronWorker(): CronWorker {
   return {
     async stop() {
       stopping = true;
+      disconnect();
       resourceGovernor.stop();
       clearTimeout(initialSyncTimer);
       clearTimeout(initialEquipmentSyncTimer);

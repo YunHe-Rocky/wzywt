@@ -8,7 +8,6 @@
   "src/app/api/auth/login/route.ts",
   "src/app/api/auth/me/route.ts",
   "src/app/api/auth/reset-password/route.ts",
-  "src/app/api/auth/security-question/route.ts",
   "src/app/api/changelog/route.ts",
   "src/app/api/equipment/[id]/route.ts",
   "src/app/api/health/route.ts",

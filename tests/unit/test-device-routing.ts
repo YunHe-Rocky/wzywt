@@ -116,6 +116,38 @@ for (const path of ["/api/authorship", "/api/heroes-private", "/api/resources-ad
 for (const path of ["/api/auth/me", "/api/heroes/1", "/api/resources/leases"]) {
   assert.equal(response(path, mobile).status, 200, `${path} must remain in its public API subtree`);
 }
+{
+  const original = process.env.PUBLIC_ORIGIN;
+  const origin = "https://arena.example";
+  process.env.PUBLIC_ORIGIN = origin;
+  const api = (path: string, method: string, headers: Record<string, string> = {}) =>
+    middleware(new NextRequest(origin + "/api/" + path, { method, headers }));
+  try {
+    for (const [path, method] of [["auth/change-password", "POST"], ["auth/security-question", "POST"],
+      ["auth/me", "DELETE"], ["announcements", "POST"], ["heroes", "POST"], ["heroes/watch", "POST"],
+      ["heroes/1", "PATCH"], ["resources/internal", "GET"], ["auth/anything", "GET"], ["tournaments/public/internal", "GET"]]) {
+      const denied = api(path, method);
+      assert.equal(denied.status, 401, method + " " + path);
+      assert.equal(denied.headers.get("cache-control"), "no-store");
+      assert.ok(denied.headers.get("x-request-id"));
+    }
+    for (const method of ["POST", "PATCH", "DELETE"]) {
+      assert.equal(api("resources/leases", method, { origin }).status, 200);
+      assert.equal(api("resources/leases", method, { origin: "https://unrelated.example" }).status, 403);
+    }
+    assert.equal(api("auth/login", "POST", { origin: "null" }).status, 403);
+    assert.equal(api("auth/logout", "POST", { "sec-fetch-site": "cross-site" }).status, 403);
+    assert.equal(api("auth/logout", "POST").status, 200);
+    assert.equal(api("auth/register", "POST", { origin, "sec-fetch-site": "same-origin" }).status, 200);
+    assert.equal(api("auth/me", "DELETE", { origin: "https://other.example", cookie: "wzyt_session=opaque" }).status, 403);
+    process.env.PUBLIC_ORIGIN = "http://192.168.1.73:8001";
+    assert.equal(api("auth/login", "POST", { origin: process.env.PUBLIC_ORIGIN }).status, 200);
+    assert.equal(api("auth/login", "POST", { origin: "http://192.168.1.73:8002" }).status, 403);
+  } finally {
+    if (original === undefined) delete process.env.PUBLIC_ORIGIN;
+    else process.env.PUBLIC_ORIGIN = original;
+  }
+}
 assert.equal(response("/robots.txt-extra", mobile).headers.get("location"), "https://arena.example/m/robots.txt-extra");
 // WeChat uses the same access rules as other browsers in both deployment modes.
 const wechatEnvironmentKeys = ["NODE_ENV", "DEPLOY_ENVIRONMENT", "PUBLIC_ORIGIN", "SESSION_COOKIE_SECURE"] as const;

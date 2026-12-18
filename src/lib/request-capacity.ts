@@ -30,6 +30,8 @@ export function withRequestCapacity<Args extends unknown[]>(handler: (...args: A
       const response = await requestContext.run({ requestId, startedAt: started }, () => handler(...args));
       const headers = new Headers(response.headers);
       headers.set("x-request-id", requestId);
+      // Explicit public asset caching is opted into by the asset handlers.
+      if (!headers.has("Cache-Control") || response.status >= 400) headers.set("Cache-Control", "private, no-store");
       if (request?.method === "HEAD") {
         await response.body?.cancel(); finish(response.status, "head-completed");
         return new Response(null, { status: response.status, headers });

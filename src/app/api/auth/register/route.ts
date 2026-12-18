@@ -11,7 +11,7 @@ import { getSession } from "@/lib/session";
 async function handlePOST(request: NextRequest) {
   const startedAt = Date.now();
   try {
-    const user = await registerAccount(await readJsonRequest(request), getRequestIp(request.headers));
+    const user = await registerAccount(await readJsonRequest(request, 8192), getRequestIp(request.headers));
     const session = await getSession();
     session.userId = user.id;
     session.username = user.username;

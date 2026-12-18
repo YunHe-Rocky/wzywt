@@ -28,7 +28,7 @@ function tooManyRequests(error: RateLimitError) {
 }
 
 async function handlePOST(req: NextRequest) {
-  const parsedBody = await tryReadJsonRequest<Record<string, unknown>>(req);
+  const parsedBody = await tryReadJsonRequest<Record<string, unknown>>(req, 8192);
   if (!parsedBody.ok) return parsedBody.response;
   const body = parsedBody.value;
 

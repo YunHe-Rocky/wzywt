@@ -68,6 +68,10 @@ async function consumeLimit(scope: string, key: string, maxAttempts: number): Pr
   if (retryAfterSeconds > 0) throw new RateLimitError(retryAfterSeconds);
 }
 
+export async function consumeQuestionLimit(ip: string): Promise<void> {
+  await consumeLimit("question_ip", ip, 20);
+}
+
 export async function consumeLoginLimits(username: string, ip: string): Promise<void> {
   await consumeLimit("login_account", username.trim().toLowerCase(), 8);
   await consumeLimit("login_ip", ip, 30);
