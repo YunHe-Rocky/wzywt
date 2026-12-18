@@ -127,6 +127,9 @@ export async function tryReadJsonRequest<T = unknown>(
 }
 
 export async function readFormDataRequest(request: Request, maxBytes: number): Promise<FormData> {
+  if (request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "multipart/form-data") {
+    throw new ServiceError("UNSUPPORTED_MEDIA_TYPE", "请使用 multipart/form-data 上传文件");
+  }
   try {
     return await createLimitedBodyRequest(request, maxBytes).formData();
   } catch (error) {

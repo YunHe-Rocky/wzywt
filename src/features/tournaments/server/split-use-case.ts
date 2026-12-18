@@ -9,7 +9,7 @@ export async function executeTournamentSplit(tournamentId: number, userId: numbe
     where: { tournamentId_userId: { tournamentId, userId } },
     select: { role: true },
   });
-  if (!admin) throw new PermissionError();
+  if (!admin || !["owner", "co_owner"].includes(admin.role)) throw new PermissionError();
   if (admin.role === "co_owner") {
     const recentOwnerSplit = await prisma.adminOperation.findFirst({
       where: {

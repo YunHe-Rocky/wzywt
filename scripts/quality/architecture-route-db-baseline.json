@@ -1,13 +1,1 @@
-[
-  "src/app/api/health/route.ts",
-  "src/app/api/me/avatar/route.ts",
-  "src/app/api/me/profile/route.ts",
-  "src/app/api/tournaments/[id]/admin/resign/route.ts",
-  "src/app/api/tournaments/[id]/extend/route.ts",
-  "src/app/api/tournaments/[id]/picks/route.ts",
-  "src/app/api/tournaments/[id]/route.ts",
-  "src/app/api/tournaments/[id]/temp-application/[appId]/route.ts",
-  "src/app/api/tournaments/[id]/temp-application/route.ts",
-  "src/app/api/tournaments/[id]/temp-player/route.ts",
-  "src/app/api/tournaments/route.ts"
-]
+[]

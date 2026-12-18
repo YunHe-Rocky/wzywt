@@ -1,29 +1,17 @@
 import { withRequestCapacity } from "@/lib/request-capacity";
+import { respondJson } from "@/lib/api-errors";
+import { requireAuth } from "@/lib/auth";
+import { kickTournamentMember } from "@/features/tournaments/server/management";
+import { parseRouteId, readJsonObject } from "@/lib/request-validation";
+
 export const dynamic = "force-dynamic";
 
-import { NextRequest, NextResponse } from "next/server";
-import { authenticate } from "@/lib/auth";
-import { apiErrorResponse } from "@/lib/api-errors";
-import { kickTournamentMember } from "@/features/tournaments/server/management";
-import { tryParseRouteId, tryReadJsonRequest } from "@/lib/request-validation";
-
-async function handlePOST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
-  const params = await props.params;
-  const auth = await authenticate();
-  if (!auth.ok) return NextResponse.json({ error: auth.code === "BANNED" ? "账号已被封禁" : "请先登录" }, { status: auth.code === "BANNED" ? 403 : 401 });
-  const { userId } = auth.user;
-  if (!userId) return NextResponse.json({ error: "请先登录" }, { status: 401 });
-
-  const tournamentId = tryParseRouteId(params.id, "赛事 ID");
-  if (tournamentId instanceof NextResponse) return tournamentId;
-  const body = await tryReadJsonRequest<{ targetUserId?: unknown }>(req);
-  if (!body.ok) return body.response;
-  try {
-    await kickTournamentMember(tournamentId, userId, body.value.targetUserId);
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    return apiErrorResponse(error, { request: req, useCase: "tournaments.kick" });
-  }
-}
-
-export const POST = withRequestCapacity(handlePOST);
+export const POST = withRequestCapacity(function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  return respondJson(request, "tournaments.kick", async () => {
+    const { userId } = await requireAuth();
+    const id = parseRouteId((await params).id, "赛事 ID");
+    const body = await readJsonObject(request, ["targetUserId"], 1024);
+    await kickTournamentMember(id, userId, body.targetUserId);
+    return { ok: true };
+  });
+});

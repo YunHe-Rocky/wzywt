@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { effectiveTournamentStatus } from "@/features/tournaments/model";
 import { prisma } from "@/lib/db";
+import { ServiceError } from "@/lib/service-error";
 
 const LOBBY_PAGE_SIZE = 20;
 const lobbySelect = {
@@ -21,8 +22,9 @@ function roomSummary<T extends { status: string; splitResult: Prisma.JsonValue }
 
 function parseCursor(value: unknown): number | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  const cursor = typeof value === "number" ? value : Number(value);
-  return Number.isSafeInteger(cursor) && cursor > 0 ? cursor : undefined;
+  const cursor = typeof value === "number" ? value : typeof value === "string" && /^[1-9]\d*$/.test(value) ? Number(value) : 0;
+  if (!Number.isInteger(cursor) || cursor < 1 || cursor > 2_147_483_647) throw new ServiceError("VALIDATION_ERROR", "房间分页参数无效");
+  return cursor;
 }
 
 function pageResult<T extends { id: number }>(rows: T[]) {
@@ -67,7 +69,7 @@ export async function listTournamentLobbyForUser(
         OR: [{ players: { some: { userId } } }, { admins: { some: { userId } } }],
         status: { not: "finished" },
       },
-      select: lobbySelect,
+      select: { ...lobbySelect, admins: { ...lobbySelect.admins, where: { userId } } },
       orderBy: [{ deadline: "asc" }, { id: "asc" }],
       ...(tournamentCursor ? { cursor: { id: tournamentCursor }, skip: 1 } : {}),
       take: LOBBY_PAGE_SIZE + 1,
@@ -83,7 +85,7 @@ export async function listTournamentLobbyForUser(
           { admins: { some: { userId } } },
         ],
       },
-      select: lobbySelect,
+      select: { ...lobbySelect, admins: false },
       orderBy: [{ deadline: "asc" }, { id: "asc" }],
       ...(publicCursor ? { cursor: { id: publicCursor }, skip: 1 } : {}),
       take: LOBBY_PAGE_SIZE + 1,

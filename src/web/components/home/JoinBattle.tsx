@@ -102,7 +102,7 @@ export function JoinBattle({ onBusyChange }: { onBusyChange: (busy: boolean) => 
   function confirmJoin() {
     if (!preview?.canJoin || busy) return;
     const { room } = preview;
-    void requestRoom(room.code, () => joinTournament(room.id), () => enterRoom(room.id));
+    void requestRoom(room.code, () => joinTournament(room.id, room.code), () => enterRoom(room.id));
   }
 
   return <>

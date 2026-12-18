@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
+import { PermissionError } from "@/lib/permissions";
+import { getRoom, updateRoom, extendRoom, deleteRoom } from "@/features/tournaments/server/rooms";
+import { submitApplication, reviewApplication, addTemporaryPlayer } from "@/features/tournaments/server/membership";
+import { saveTournamentPick } from "@/features/tournaments/server/picks";
 import { addRegisteredTournamentPlayer } from "@/features/tournaments/server/capacity";
 import { commitTournamentSplit, SplitConflictError } from "@/features/tournaments/server/split";
 import { kickTournamentMember, leaveTournament } from "@/features/tournaments/server/management";
@@ -93,9 +97,31 @@ try {
   });
   tournamentIds.push(capacityTournament.id);
 
+  const roomId = capacityTournament.id;
+  await assert.rejects(() => addRegisteredTournamentPlayer(roomId, userIds[9]), PermissionError);
+  await assert.rejects(() => addRegisteredTournamentPlayer(roomId, userIds[9], "wrong!"), PermissionError);
+  await assert.rejects(() => getRoom(roomId, userIds[9]), PermissionError);
+  await assert.rejects(() => updateRoom(roomId, userIds[4], { isPublic: true }), PermissionError);
+  await assert.rejects(() => submitApplication(roomId, userIds[10], "补位"), PermissionError);
+  await assert.rejects(() => addTemporaryPlayer(roomId, userIds[3], "补位"), PermissionError);
+  const { application } = await submitApplication(roomId, userIds[1], "补位");
+  const ownerView = await getRoom(roomId, userIds[0]);
+  assert.equal(ownerView.tournament.applications.length, 1);
+  assert.equal((await getRoom(roomId, userIds[4])).tournament.applications.length, 0);
+  await assert.rejects(() => reviewApplication(roomId, userIds[4], application.id, "approved"), PermissionError);
+  await reviewApplication(roomId, userIds[0], application.id, "rejected");
+  await assert.rejects(() => reviewApplication(roomId, userIds[0], application.id, "approved"), /已处理/);
+  await updateRoom(roomId, userIds[0], { isPublic: true });
+  const visitor = await getRoom(roomId, userIds[10]);
+  assert.equal(visitor.isVisitor, true);
+  assert.equal(visitor.tournament.players.length, 0);
+  assert.equal(visitor.tournament.applications.length, 0);
+  await updateRoom(roomId, userIds[0], { isPublic: false });
+  await extendRoom(roomId, userIds[0], new Date(capacityTournament.deadline.getTime() + 60_000).toISOString());
+
   const capacityResults = await Promise.allSettled([
-    addRegisteredTournamentPlayer(capacityTournament.id, userIds[9]),
-    addRegisteredTournamentPlayer(capacityTournament.id, userIds[10]),
+    addRegisteredTournamentPlayer(capacityTournament.id, userIds[9], capacityTournament.code),
+    addRegisteredTournamentPlayer(capacityTournament.id, userIds[10], capacityTournament.code),
   ]);
   assert.equal(capacityResults.filter(({ status }) => status === "fulfilled").length, 1);
   assert.equal(await prisma.tournamentPlayer.count({
@@ -132,7 +158,9 @@ try {
   });
   tournamentIds.push(splitTournament.id);
   const expectedPlayerIds = [...userIds.slice(0, 10)].sort((a, b) => a - b);
-  const splitData = { version: 2, teamRed: [], teamBlue: [] };
+  const team = (ids: number[]) => ids.map((userId, index) => ({ userId, assignedRole: ROLES[index] }));
+  const splitData = { version: 2, teamRed: team(userIds.slice(0, 5)), teamBlue: team(userIds.slice(5, 10)) };
+  await assert.rejects(() => commitTournamentSplit({ tournamentId: splitTournament.id, adminId: userIds[4], expectedPlayerIds, splitData }), SplitConflictError);
   const splitResults = await Promise.allSettled([
     commitTournamentSplit({
       tournamentId: splitTournament.id,
@@ -288,6 +316,19 @@ try {
     },
   });
   heroIds.push(hero.heroId);
+  const pick = { heroId: hero.heroId, roleType: "mid", team: "red", equipIds: [] };
+  await assert.rejects(() => saveTournamentPick(splitTournament.id, userIds[0], { ...pick, targetUserId: userIds[2] }), PermissionError);
+  await assert.rejects(() => saveTournamentPick(splitTournament.id, userIds[2], { ...pick, targetUserId: userIds[10] }), PermissionError);
+  await assert.rejects(() => saveTournamentPick(splitTournament.id, userIds[2], { ...pick, team: "blue" }), /不一致/);
+  await assert.rejects(() => saveTournamentPick(splitTournament.id, userIds[2], { ...pick, equipIds: [2147483647] }), /装备不存在/);
+  await saveTournamentPick(splitTournament.id, userIds[2], pick);
+  assert.equal((await prisma.tournamentPick.findUniqueOrThrow({
+    where: { tournamentId_userId: { tournamentId: splitTournament.id, userId: userIds[2] } },
+  })).team, "red");
+  await assert.rejects(() => deleteRoom(splitTournament.id, { userId: userIds[0], role: "user" }), /归档/);
+  await assert.rejects(() => updateRoom(splitTournament.id, userIds[0], {
+    deadline: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+  }), /分队/);
   // Race for the last free slot using only records created by this test.
   const powerUser = userIds[3];
   const preferences = ROLES.map((role, index) => ({ role_type: role, preference_rank: index + 1, role_rank: 6 }));

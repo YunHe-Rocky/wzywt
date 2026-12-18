@@ -34,7 +34,7 @@ function profileReady(page) {
 }
 
 async function login(page, prefix) {
-  await page.goto(`${baseUrl}${prefix}/login?redirect=${encodeURIComponent(`${prefix}/me?tab=history#recent`)}`, { waitUntil: "networkidle" });
+  await page.goto(`${baseUrl}${prefix}/login?redirect=${encodeURIComponent(`${prefix}/me?tab=history#recent`)}`, { waitUntil: "domcontentloaded" });
   await page.locator("#username").fill(username);
   await page.locator("#password").fill(password);
   const loginResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/auth/login");
@@ -47,7 +47,6 @@ async function login(page, prefix) {
   await page.waitForURL((url) => !url.pathname.endsWith("/login"), { timeout: 15_000 });
   await page.getByRole("button", { name: "打开用户菜单" }).waitFor();
   await initialProfile;
-  await page.waitForLoadState("networkidle");
   assert.equal(new URL(page.url()).origin, baseUrl);
   assert.equal(new URL(page.url()).pathname, `${prefix}/me`);
   assert.equal(new URL(page.url()).searchParams.get("tab"), "history");
@@ -55,9 +54,10 @@ async function login(page, prefix) {
   const cookie = (await page.context().cookies()).find((item) => item.name === "wzyt_session");
   assert.ok(cookie?.httpOnly, "real session must be stored as HttpOnly");
   assert.equal(cookie.secure, process.env.DEPLOY_ENVIRONMENT !== "local", "session Secure must match the tested deployment mode");
-  // Wait for the hydrated profile, including its data requests. networkidle
-  // can precede hydration on WebKit and a subsequent goto aborts them.
-  await Promise.all([profileReady(page), page.reload({ waitUntil: "networkidle" })]);
+  // Use the contracts the page actually depends on. Background traffic and
+  // pending service requests can keep networkidle from ever being reached.
+  await Promise.all([profileReady(page), page.reload({ waitUntil: "domcontentloaded" })]);
+  await page.getByRole("button", { name: "打开用户菜单" }).waitFor();
   assert.equal((await (await page.context().request.get(`${baseUrl}/api/auth/me`)).json()).user?.username, username,
     "session must survive a page refresh");
 }
@@ -135,7 +135,7 @@ try {
     return url.pathname === "/api/resources/data" && url.searchParams.get("resource") === "home.official-news";
   });
   const publicLeaseResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/resources/leases");
-  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
   await page.locator("h1").waitFor();
   await page.getByRole("link", { name: "登录" }).waitFor();
   if (profile.prefix === "/m") await page.getByRole("button", { name: "消息", exact: true }).click();
@@ -154,13 +154,14 @@ try {
   await login(page, profile.prefix);
   const lobbyReady = page.waitForResponse(response => response.request().method() === "POST"
     && new URL(response.url()).pathname === "/api/resources/leases");
-  await page.goto(`${baseUrl}${profile.prefix}/tournaments`, { waitUntil: "networkidle" });
+  await page.goto(`${baseUrl}${profile.prefix}/tournaments`, { waitUntil: "domcontentloaded" });
   assert.equal((await (await lobbyReady).json()).lease?.page, "tournaments");
   await page.waitForURL((url) => url.pathname === `${profile.prefix}/tournaments`);
   await page.getByRole("heading", { name: "赛事大厅" }).waitFor();
+  await page.getByRole("button", { name: "打开用户菜单" }).waitFor();
 
   const privateLeaseResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/resources/leases");
-  await page.reload({ waitUntil: "networkidle" });
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "赛事大厅" }).waitFor();
   await page.waitForFunction(() => !document.body.textContent?.includes("页面资源加载失败"));
   const expiredLease = (await (await privateLeaseResponse).json()).lease?.id;
@@ -185,13 +186,13 @@ try {
   assert.equal(recoveredLeaseBody.lease?.page, "tournaments");
   assert.notEqual(recoveredLeaseBody.lease?.id, expiredLease);
   await page.waitForFunction(() => !document.body.textContent?.includes("正在重新连接"));
-  await page.waitForLoadState("networkidle");
+  await page.getByRole("button", { name: "打开用户菜单" }).waitFor();
   const logoutLease = recoveredLeaseBody.lease.id;
 
   await page.getByRole("button", { name: "打开用户菜单" }).click();
   await page.getByRole("button", { name: "退出登录" }).click();
   await page.waitForURL((url) => url.pathname === `${profile.prefix}/login`);
-  await page.waitForLoadState("networkidle");
+  await page.locator("#username").waitFor({ state: "visible" });
   const afterLogout = await context.request.get(`${baseUrl}/api/auth/me`);
   assert.equal((await afterLogout.json()).user, null, "logout must invalidate the browser session");
   await assertPrivateDenied(context.request, logoutLease);

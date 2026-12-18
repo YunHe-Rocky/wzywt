@@ -1,6 +1,5 @@
-import { Prisma } from "@prisma/client";
 import { normalizeHeroPowerScore, ROLES } from "@/core/game";
-import { prisma } from "@/lib/db";
+import { roomTransaction } from "./access";
 import { PermissionError } from "@/lib/permissions";
 import { ServiceError } from "@/lib/service-error";
 import { reconcileOrDeleteTournament } from "./lifecycle";
@@ -12,22 +11,11 @@ function userIdFrom(value: unknown): number {
   return value;
 }
 
-async function managedTransaction(operation: (tx: Prisma.TransactionClient) => Promise<void>) {
-  try {
-    await prisma.$transaction(operation, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
-      throw new ServiceError("CONFLICT", "房间资料已变化，请刷新后重试");
-    }
-    throw error;
-  }
-}
-
 export async function manageTournamentAdministrator(tournamentId: number, userId: number, input: { targetUserId?: unknown; action?: unknown }) {
   const targetUserId = userIdFrom(input.targetUserId);
   const { action } = input;
   if (action !== "promote" && action !== "demote") throw new ServiceError("VALIDATION_ERROR", "管理操作参数无效");
-  await managedTransaction(async (tx) => {
+  await roomTransaction(async (tx) => {
     const owner = await tx.tournamentAdmin.findUnique({ where: { tournamentId_userId: { tournamentId, userId } }, select: { role: true } });
     if (owner?.role !== "owner") throw new PermissionError();
     const target = await tx.tournamentAdmin.findUnique({ where: { tournamentId_userId: { tournamentId, userId: targetUserId } }, select: { role: true } });
@@ -53,12 +41,13 @@ export async function manageTournamentAdministrator(tournamentId: number, userId
 
 export async function kickTournamentMember(tournamentId: number, userId: number, target: unknown) {
   const targetUserId = userIdFrom(target);
-  await managedTransaction(async (tx) => {
+  await roomTransaction(async (tx) => {
     const actor = await tx.tournamentAdmin.findUnique({ where: { tournamentId_userId: { tournamentId, userId } } });
-    if (!actor) throw new PermissionError();
+    if (!actor || !["owner", "co_owner"].includes(actor.role)) throw new PermissionError();
     const memberKey = { tournamentId_userId: { tournamentId, userId: targetUserId } };
     const targetAdmin = await tx.tournamentAdmin.findUnique({ where: memberKey, select: { role: true } });
     if (targetAdmin?.role === "owner") throw new ServiceError("VALIDATION_ERROR", "不能踢出房主");
+    if (targetAdmin && actor.role !== "owner") throw new PermissionError();
     const member = await tx.tournamentPlayer.findUnique({
       where: memberKey,
       select: { isSpectator: true, tournament: { select: { status: true, splitResult: true } } },
@@ -70,6 +59,7 @@ export async function kickTournamentMember(tournamentId: number, userId: number,
     const demote = targetAdmin?.role === "co_owner";
     if (demote) await tx.tournamentAdmin.delete({ where: memberKey });
     await tx.tournamentPlayer.delete({ where: memberKey });
+    await tx.tempPlayerApplication.deleteMany({ where: { tournamentId, applicantId: targetUserId, status: "pending" } });
     await tx.adminOperation.create({
       data: { tournamentId, adminId: userId, action: demote ? "demote_and_kick" : "kick", targetId: targetUserId },
     });
@@ -78,7 +68,7 @@ export async function kickTournamentMember(tournamentId: number, userId: number,
 }
 
 export async function leaveTournament(tournamentId: number, userId: number) {
-  await managedTransaction(async (tx) => {
+  await roomTransaction(async (tx) => {
     const room = await tx.tournament.findUnique({
       where: { id: tournamentId }, select: { status: true, splitResult: true, deadline: true },
     });
@@ -91,6 +81,8 @@ export async function leaveTournament(tournamentId: number, userId: number) {
     if (admin?.role === "owner") throw new ServiceError("VALIDATION_ERROR", "房主不能退出，请取消赛事");
     const removed = await tx.tournamentPlayer.deleteMany({ where: { tournamentId, userId } });
     if (!removed.count) throw new ServiceError("NOT_FOUND", "你已不在房间");
+    if (admin) await tx.tournamentAdmin.delete({ where: memberKey });
+    await tx.tempPlayerApplication.deleteMany({ where: { tournamentId, applicantId: userId, status: "pending" } });
     await reconcileOrDeleteTournament(tx, tournamentId);
   });
 }
@@ -120,7 +112,7 @@ function parseTemporaryHeroPowers(input: unknown): TemporaryHeroPower[] {
 export async function addTemporaryPlayerHeroPowers(tournamentId: number, userId: number, input: { targetUserId?: unknown; heroPowers?: unknown }) {
   const targetUserId = userIdFrom(input.targetUserId);
   const powers = parseTemporaryHeroPowers(input.heroPowers);
-  await managedTransaction(async (tx) => {
+  await roomTransaction(async (tx) => {
     const admin = await tx.tournamentAdmin.findUnique({ where: { tournamentId_userId: { tournamentId, userId } }, select: { role: true } });
     if (!admin || !["owner", "co_owner"].includes(admin.role)) throw new PermissionError();
     const member = await tx.tournamentPlayer.findUnique({
@@ -137,6 +129,12 @@ export async function addTemporaryPlayerHeroPowers(tournamentId: number, userId:
     if (powers.some((power) => existing.some((saved) => saved.roleType === power.roleType && saved.heroId === power.heroId))) {
       throw new ServiceError("CONFLICT", "该分路已填写此英雄，请刷新后重试");
     }
-    if (powers.length) await tx.heroPower.createMany({ data: powers.map((power) => ({ userId: targetUserId, ...power })) });
+    if (powers.length) {
+      const ids = [...new Set(powers.map(power => power.heroId))];
+      const heroes = await tx.hero.findMany({ where: { heroId: { in: ids } }, select: { heroId: true, name: true } });
+      const names = new Map(heroes.map(hero => [hero.heroId, hero.name]));
+      if (names.size !== ids.length) throw new ServiceError("VALIDATION_ERROR", "英雄不存在");
+      await tx.heroPower.createMany({ data: powers.map(power => ({ userId: targetUserId, ...power, heroName: names.get(power.heroId)! })) });
+    }
   });
 }

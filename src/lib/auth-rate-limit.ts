@@ -105,6 +105,15 @@ export async function clearAccountProofLimit(userId: number): Promise<void> {
   await prisma.authRateLimit.deleteMany({ where: { scope: "account_proof", keyHash: hash("account_proof:" + userId) } });
 }
 
+export async function consumeRoomCodeAttempt(userId: number): Promise<void> {
+  try {
+    await consumeLimit("room_code", String(userId), 40);
+  } catch (error) {
+    if (!(error instanceof RateLimitError)) throw error;
+    throw new ServiceError("TOO_MANY_REQUESTS", "房间号查询次数过多，请稍后再试", { retryAfterSeconds: error.retryAfterSeconds });
+  }
+}
+
 export async function consumeQuestionLimit(ip: string): Promise<void> {
   await consumeLimit("question_ip", ip, 20);
 }

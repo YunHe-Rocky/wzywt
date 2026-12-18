@@ -198,7 +198,7 @@ function AuthenticatedTournamentList({ prefix, userId }: { prefix: string; userI
     void perform("join", async () => {
       const { room, existing } = joinPreview;
       if (!existing) {
-        const { ok, data } = await joinTournament(room.id);
+        const { ok, data } = await joinTournament(room.id, room.code);
         if (!ok) throw new Error(data.error || "加入失败，请重试");
       }
       enterRoom(room.id);

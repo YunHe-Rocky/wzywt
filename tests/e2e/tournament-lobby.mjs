@@ -143,6 +143,7 @@ async function run(width, mobile) {
     }
     const join = /^\/api\/tournaments\/(\d+)\/join$/.exec(url.pathname);
     if (join && request.method() === "POST") {
+      if (Number(join[1]) === invite.id) assert.equal(request.postDataJSON().code, invite.code, "private joins must present the invite code");
       joined.push(Number(join[1]));
       return respond({ ok: true });
     }
