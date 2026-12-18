@@ -3,6 +3,7 @@
 export interface ApiResult<T> {
   ok: boolean;
   status: number;
+  retryAfterSeconds?: number;
   data: T;
 }
 
@@ -57,6 +58,10 @@ export async function apiRequest<T>(
           { cause: error },
         );
       }
+    }
+    const retryAfter = response.status === 503 ? response.headers.get("Retry-After") : null;
+    if (retryAfter && /^\d+$/.test(retryAfter)) {
+      return { ok: response.ok, status: response.status, data, retryAfterSeconds: Number(retryAfter) };
     }
     return { ok: response.ok, status: response.status, data };
   } catch (error) {

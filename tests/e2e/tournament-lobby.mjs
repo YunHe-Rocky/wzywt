@@ -74,7 +74,7 @@ async function run(width, mobile) {
   const page = await context.newPage();
   const errors = [];
   const previewCodes = [], joined = [], created = [], cursors = [];
-  let newsReads = 0;
+  let newsReads = 0, sessionReads = 0, busyAt = 0;
   let signedIn = true, lobbyState = "rooms", denyPreview = false, leases = 0, guestListings = 0;
   const lobbyPayload = () => ({
     tournaments: lobbyState === "empty" ? [] : [mine],
@@ -88,7 +88,10 @@ async function run(width, mobile) {
     const request = route.request();
     const url = new URL(request.url());
     const respond = (json, status = 200) => route.fulfill({ status, json });
-    if (url.pathname === "/api/auth/me") return respond({ user: signedIn ? user : null });
+    if (url.pathname === "/api/auth/me") {
+      sessionReads++;
+      return respond({ user: signedIn ? user : null });
+    }
     if (url.pathname === "/api/auth/login") {
       signedIn = true;
       return respond({ id: user.id, username: user.username });
@@ -108,6 +111,11 @@ async function run(width, mobile) {
       });
       if (resourcePage !== "tournaments") return respond({ lease: { id: "other", userId: null }, immediate: {} });
       leases++;
+      if (lobbyState === "busy") {
+        lobbyState = "empty";
+        busyAt = Date.now();
+        return route.fulfill({ status: 503, headers: { "Retry-After": "1" }, json: { code: "RESOURCE_BUSY" } });
+      }
       if (lobbyState === "error") return respond({ error: "房间列表暂时不可用" }, 503);
       return respond({
         lease: { id: "lobby", userId: user.userId },
@@ -161,6 +169,7 @@ async function run(width, mobile) {
     await visit();
     const openRow = getRow(open);
     await openRow.waitFor();
+    assert.equal(sessionReads, 1, "header and lobby share one concurrent session read");
     const publicList = page.getByRole("region", { name: "公开房间" });
     const myList = page.getByRole("region", { name: "我的房间" });
     assert.deepEqual(await publicList.getByRole("heading", { level: 3 }).allTextContents(), [open, training, full, expired].map(item => item.name));
@@ -291,6 +300,13 @@ async function run(width, mobile) {
     assert.equal(created[0].isPublic, false);
     assert.ok(Date.parse(created[0].deadline) > Date.now());
 
+    lobbyState = "busy";
+    const beforeBusy = leases;
+    await visit();
+    await page.getByText("暂无公开房间").waitFor();
+    assert.equal(leases, beforeBusy + 2, "busy admission recovers automatically without duplicate leases");
+    assert.ok(Date.now() - busyAt >= 950, "recovery observes Retry-After");
+
     lobbyState = "error";
     await visit();
     await page.getByText("房间列表暂时不可用").waitFor();
@@ -323,6 +339,7 @@ async function run(width, mobile) {
     await homeParty.waitFor();
     await homeList.getByRole("status").filter({ hasText: "2 间可报 · 7 个空位" }).waitFor();
     await assertViewportBounds(page, "home-hall");
+    if (artifacts) await page.screenshot({ path: path.join(artifacts, `home-screen-${width}.png`) });
     if (mobile) {
       const priorNewsReads = newsReads;
       await page.waitForLoadState("networkidle");

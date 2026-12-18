@@ -182,7 +182,8 @@ try {
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const recoveredLeaseResponse = await reacquireResponse;
   const recoveredLeaseBody = await recoveredLeaseResponse.json();
-  assert.equal(recoveredLeaseResponse.status(), 200);
+  assert.equal(recoveredLeaseResponse.status(), 200,
+    `${profile.name} lease restoration failed (${recoveredLeaseBody.code || "unknown"})`);
   assert.equal(recoveredLeaseBody.lease?.page, "tournaments");
   assert.notEqual(recoveredLeaseBody.lease?.id, expiredLease);
   await page.waitForFunction(() => !document.body.textContent?.includes("正在重新连接"));

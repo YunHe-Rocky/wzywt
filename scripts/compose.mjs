@@ -1,5 +1,6 @@
 import { archiveReuseMode, previousExport, publishArchive } from "./compose/archive-reuse.mjs";
 import { importCommand } from "./compose/import-local.mjs";
+import { inspectDump, requireEmptyTarget, restoreDump } from "./compose/sql-import.mjs";
 import { spawnSync } from "node:child_process";
 import { assertDockerConfigPath, composeConfigReadEnvironment, createComposeEnvironment, emptyComposeEnvFile, loadDockerConfig, migrateDockerConfig, parseComposeEnvironment, withComposeInput } from "./compose/compose-config.mjs";
 import { fileDigest, cleanupTarget } from "./compose/compose-clean-test-data.mjs";
@@ -26,11 +27,13 @@ const services = new Set(["mysql", "mysql-client", "redis", "web", "cron", "ocr"
 const help = `Usage: node scripts/compose.mjs <command> [options]
 
   init          Generate .env with random credentials; never overwrite it.
-  import-local  Preview --from MEDIA_DIR [--avatars DIR] [--heroes DIR]. --apply backs up before copying.
+  import-local  Preview --from MEDIA_DIR [--avatars DIR] [--heroes DIR] [--database trusted.sql].
+                --apply backs up before copying. SQL requires an empty container database and stopped writers.
   verify-media  Check database references and SHA-256 against the mounted objects.
   migrate-config  Convert a legacy .env.docker with --from PATH, preserving credentials and the original file.
   check         Validate Docker, Compose, credentials and service configuration.
   up / update   Build, pause writers, back up SQL/media/crawler files, migrate and start.
+                --verify-media checks referenced objects before starting writers.
   status        Show service status.
   logs [name]   Follow the last 100 log lines (Ctrl+C to exit).
   down          Stop the stack; preserve all volumes and backups.
@@ -58,11 +61,12 @@ export function parseArguments(args) {
       if (options.cleanupMode) throw new Error("Choose one cleanup mode: --dry-run or --apply");
       options.cleanupMode = arg;
     }
-    else if (options.action === "import-local" && ["--from", "--avatars", "--heroes"].includes(arg)) {
+    else if (options.action === "import-local" && ["--from", "--avatars", "--heroes", "--database"].includes(arg)) {
       const value = args[++index], key = arg.slice(2);
-      if (!value || value.startsWith("--") || options[key]) throw new Error(arg + " requires one source directory");
+      if (!value || value.startsWith("--") || options[key]) throw new Error(arg + " requires one source path");
       options[key] = value;
     }
+    else if (arg === "--verify-media" && ["up", "update"].includes(options.action)) options.verifyMedia = true;
     else if (arg === "--ocr") options.ocr = true;
     else if (arg === "--env-file" || arg === "--backup-dir" || (arg === "--from" && options.action === "migrate-config")) {
       const value = args[++index];
@@ -81,8 +85,12 @@ export function runDocker(args, options = {}) {
 }
 
 function runDockerCommand(args, options) {
-  let outputFd;
+  let outputFd, inputFd;
   try {
+    if (options.inputFile) {
+      if (options.input !== undefined) throw new Error("Cannot use stdin for both Compose and the SQL export");
+      inputFd = openSync(options.inputFile, "r");
+    }
     if (options.outputFile) outputFd = openSync(options.outputFile, "wx", 0o600);
     const child = spawnSync("docker", args, {
       cwd: options.cwd,
@@ -92,7 +100,7 @@ function runDockerCommand(args, options) {
       encoding: "utf8",
       input: options.input,
       maxBuffer: 8 * 1024 * 1024,
-      stdio: [options.input === undefined ? "ignore" : "pipe",
+      stdio: [inputFd ?? (options.input === undefined ? "ignore" : "pipe"),
         outputFd !== undefined ? outputFd : options.capture ? "pipe" : "inherit",
         options.capture && outputFd === undefined ? "pipe" : "inherit"],
     });
@@ -106,6 +114,7 @@ function runDockerCommand(args, options) {
     }
     return child.stdout || "";
   } finally {
+    if (inputFd !== undefined) closeSync(inputFd);
     if (outputFd !== undefined) closeSync(outputFd);
   }
 }
@@ -221,6 +230,7 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
     // Compose run option that overrides a service's restart policy.
     // Recovery uses --no-recreate, preserving the original Web container policy.
     if (options.action === "clean-test-data") runtimeModel.services.web.restart = "no";
+    if (options.action === "import-local") runtimeModel.services.cron.restart = "no";
     const runtimeInput = runtimeModel ? serializeRuntime(runtimeModel) : undefined;
     const composeArgs = ["compose", "--project-directory", root, "--env-file", emptyComposeEnvFile, "-f", resolve(root, "compose.yaml")];
     if (storage.mode === "rclone") composeArgs.push("-f", resolve(root, "compose.oss.yaml"));
@@ -281,15 +291,27 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
         compose(["run", "--rm", "--no-deps", "cron", "sync-heroes"]);
         return;
       }
+      const verifyMedia = () => compose(["run", "--rm", "--no-deps", "-T", "--entrypoint", "node", "cron", "docker/verify-media.mjs"]);
       if (options.action === "verify-media") {
-        compose(["run", "--rm", "--no-deps", "-T", "--entrypoint", "node", "cron", "docker/verify-media.mjs"]);
+        verifyMedia();
         return;
       }
-      let importing;
+      let importing, dump;
       if (options.action === "import-local") {
         if (storage.mode !== "volume") throw new Error("import-local requires Docker volumes, not OSS");
         const endpoint = environment.DOCKER_HOST || docker(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { capture: true }).trim();
         if (!/^(unix|npipe):\/\//.test(endpoint)) throw new Error("Local import requires a local Docker Engine or Desktop");
+        if (options.database) {
+          if (selected.mysql !== "container") throw new Error("SQL import requires MYSQL_MODE=container");
+          const states = parseContainerStates(compose(["ps", "--all", "--format", "json"], { capture: true }));
+          if (!states.some(row => row.Service === "mysql" && row.State === "running")) throw new Error("Start the new container MySQL first");
+          if (states.some(row => ["web", "cron", "migrate"].includes(row.Service) && !["created", "exited"].includes(row.State))) {
+            throw new Error("SQL import requires all writers to be stopped and a new empty target");
+          }
+          dump = inspectDump(root, options.database);
+          requireEmptyTarget(compose, model.services.web.environment);
+          log("[compose] SQL preview " + dump.bytes + " bytes, SHA-256 " + dump.sha256 + ". Target is empty.");
+        }
         importing = importCommand(options, root);
         compose([...importing, "--dry-run"]);
         if (options.cleanupMode !== "--apply") return;
@@ -336,6 +358,7 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
       }
       const writerServices = ["web", "cron"].filter((service) => containers.some(({ Service }) => Service === service));
       const writers = writerServices.filter((service) => containers.some(({ Service, State }) => Service === service && ["running", "restarting"].includes(State)));
+      if (dump && writers.length) throw new Error("A writer started during SQL preflight");
       let stopped = false;
       let migrationStarted = false;
       let importContainer;
@@ -388,13 +411,26 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
         log(`[compose] Backup completed: ${backupDir}`);
         if (storage.mode === "rclone") log("[compose] Backup is written to the mounted filesystem; verify rclone upload completion separately.");
         if (importing) {
+          if (dump) {
+            requireEmptyTarget(compose, model.services.web.environment);
+            importContainer = model.name + "-sql-import-" + randomUUID().slice(0, 8);
+            restoreDump(compose, dump, importContainer);
+            try { docker(["rm", importContainer], { capture: true }); }
+            catch { log("[compose] Completed SQL import container retained: " + importContainer); }
+            importContainer = undefined;
+            log("[compose] SQL restored. Do not reapply --database to this target.");
+          }
           importContainer = model.name + "-import-" + randomUUID().slice(0, 8);
           compose(["run", "--name", importContainer, ...importing.slice(2), "--apply"]);
+          // A running application must not come back with broken database
+          // references. First-time imports verify after schema migration.
+          if (writers.length) verifyMedia();
           const completed = importContainer;
           importContainer = undefined;
           try { docker(["rm", completed], { capture: true }); }
           catch { log("[compose] Completed import container retained: " + completed); }
-          log("[compose] File import verified. Source retained. Run verify-media against the matching migrated database.");
+          log(writers.length ? "[compose] Imported files and database references verified. Source retained."
+            : "[compose] Imported files verified. Source retained. Run up --verify-media before opening traffic.");
         }
         if (cleaning) {
           writeFileSync(resolve(backupDir, "cleanup-meta.json"), JSON.stringify({
@@ -423,6 +459,7 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
         if (deploying) {
           migrationStarted = true;
           compose(["run", "--rm", "--no-deps", "migrate"]);
+          if (options.verifyMedia) verifyMedia();
           compose(["up", "-d", "--no-deps", "--wait", "--wait-timeout", withOcr ? "600" : "180", "web", "cron", ...(withOcr ? ["ocr"] : [])]);
           const webEnvironment = model.services.web.environment;
           await verifyEntry(webEnvironment.PUBLIC_ORIGIN, webEnvironment.APP_RELEASE_ID || "local");
@@ -432,7 +469,7 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
       } catch (error) {
         if (importContainer) {
           throw new Error(error.message + "\nImport interrupted. Writers remain stopped. Check docker inspect " + importContainer
-            + " before retrying. Source retained. Backup: " + backupDir);
+            + " before retrying. Source retained. Check SQL state before any retry. Backup: " + backupDir);
         }
         if (cleanupStarted) {
           cleanupState.status = "failed-or-disconnected";

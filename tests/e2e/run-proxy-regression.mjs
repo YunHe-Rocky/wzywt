@@ -111,6 +111,10 @@ http {
   const env = { ...process.env, NODE_ENV: "production", PUBLIC_ORIGIN: origin, E2E_BASE_URL: origin,
     DEPLOY_ENVIRONMENT: local ? "local" : "production",
     TRUSTED_PROXY_CIDRS: local ? "" : "127.0.0.1/32",
+    // Three back-to-back browsers, forced reloads and extra session probes
+    // share this one Web process. Keep admission enabled for this workload.
+    // test-resource-http separately verifies shedding at 2 RPS, burst 3.
+    RESOURCE_EXTERNAL_RPS: "60", RESOURCE_EXTERNAL_BURST: "96",
     APP_RELEASE_ID: "", REDIS_URL: "", REDIS_REQUIRED: "0", SESSION_COOKIE_SECURE: "",
     MEDIA_STORAGE_DIR: join(directory, "media"), AVATAR_DIR: join(directory, "avatars"),
     ...(!local ? { NODE_EXTRA_CA_CERTS: cert } : {}) };

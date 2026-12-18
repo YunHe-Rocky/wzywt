@@ -90,7 +90,7 @@ export async function migrateFiles({ source, media, heroes, apply = false, reser
   const groups = [
     ...["post-videos", "match-screenshots"].map(name => [join(legacy, name), media, name + "/", /^\d{4}\/\d{2}\/[a-f0-9-]+\.[a-z0-9]+$/]),
     [join(separate ? source : legacy, "avatars"), media, "avatars/", /^\d+_\d+\.(jpg|png|webp)$/],
-    ...(art ? ["images", "skins"].map(name => [join(source, "heroes", name), join(heroes, name), "", /^[\w./-]+\.(jpe?g|png|webp|avif)$/i]) : []),
+    ...(art ? ["images", "skins"].map(name => [join(source, "heroes", name), join(heroes, name), "", /^[\w./-]+\.(jpe?g|png|webp|avif)(?:\.source)?$/i]) : []),
   ];
   // Iterate twice, without retaining a manifest of every file or buffering a
   // video. A pre-existing conflict is detected before publishing any object.

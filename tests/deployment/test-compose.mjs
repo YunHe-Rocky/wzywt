@@ -19,7 +19,7 @@ afterEach(() => {
   for (const root of fixtures.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture({ failure, emptyDump = false, version = "2.30.1", running = "mysql\nredis\nweb\ncron\n", containerStates, psFormat = "array", invalidSecret = false, entryFailure = false, storageMode, daemonMiB = 8192, oldLimits = false, environment = {}, runningMysqlDatabase } = {}) {
+function fixture({ failure, targetObjects = 0, emptyDump = false, version = "2.30.1", running = "mysql\nredis\nweb\ncron\n", containerStates, psFormat = "array", invalidSecret = false, entryFailure = false, storageMode, daemonMiB = 8192, oldLimits = false, environment = {}, runningMysqlDatabase } = {}) {
   const root = mkdtempSync(join(tmpdir(), "wzywt compose test "));
   fixtures.push(root);
   copyFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../.env.example"), join(root, ".env.example"));
@@ -84,6 +84,8 @@ function fixture({ failure, emptyDump = false, version = "2.30.1", running = "my
       const identified = states.map(row => ({ ID: row.Service, ...row }));
       return psFormat === "ndjson" ? identified.map((row) => JSON.stringify(row)).join("\n") : JSON.stringify(identified);
     }
+    if (command.some(arg => arg.includes("information_schema.routines"))) return String(targetObjects) + "\n";
+    if (command.some(arg => arg.includes("_prisma_migrations"))) return "3\n";
     if (options.outputFile) {
       const dumping = command.some(value => value.includes("mysqldump"));
       let payload = "successful backup payload\n";
@@ -235,8 +237,55 @@ test("import preview uses read-only mounts, apply backs up and resumes only orig
   const backup = actions.findIndex(command => command.includes("hero") && command.includes("tar"));
   const apply = actions.findIndex(command => command.endsWith("import-local.mjs --apply"));
   assert.ok(stop > 0 && stop < backup && backup < apply);
-  assert.ok(actions.indexOf(resumeCommand + " web") > apply);
+  const verify = actions.findIndex(command => command.endsWith("docker/verify-media.mjs"));
+  assert.ok(verify > apply);
+  assert.ok(actions.indexOf(resumeCommand + " web") > verify);
   assert.ok(!actions.includes("run --rm --no-deps migrate"));
+});
+
+test("trusted SQL is streamed after backup only to a fresh, stopped container target", async () => {
+  const args = ["import-local", "--from", "legacy", "--database", "native dump.sql"];
+  const setup = options => {
+    const f = fixture(options);
+    mkdirSync(join(f.root, "legacy"));
+    writeFileSync(join(f.root, "native dump.sql"), "-- MySQL dump 10.13\n-- Dump completed on 2026-01-01 01:02:03\n");
+    return f;
+  };
+  const busy = setup({});
+  await assert.rejects(busy.manage(...args, "--apply"), /writers to be stopped/);
+  const running = "mysql\nredis\n";
+  const occupied = setup({ running, targetObjects: 1 });
+  await assert.rejects(occupied.manage(...args, "--apply"), /not empty/);
+  assert.ok(!occupied.calls.some(call => call.options.inputFile || call.options.outputFile));
+
+  const f = setup({ running });
+  await f.manage(...args);
+  assert.ok(!f.calls.some(call => call.options.inputFile || call.options.outputFile));
+  f.calls.length = 0;
+  await f.manage(...args, "--apply");
+  const restore = f.calls.findIndex(call => call.options.inputFile);
+  const steps = commands(f.calls);
+  assert.ok(restore > steps.findIndex(step => step.includes("mysqldump")));
+  assert.ok(steps.findIndex(step => step.endsWith("import-local.mjs --apply")) > restore);
+  assert.equal(f.calls[restore].options.inputFile, join(f.root, "native dump.sql"));
+  assert.ok(steps[restore].includes("--binary-mode") && !steps[restore].includes("native dump.sql"));
+  assert.ok(!steps.some(step => step.startsWith("up ")));
+  const interrupted = setup({ running, failure: cmd => cmd.some(s => s.includes("--binary-mode")) });
+  await assert.rejects(interrupted.manage(...args, "--apply"), /Writers remain stopped/);
+  assert.ok(!commands(interrupted.calls).some(step => step.endsWith("import-local.mjs --apply")));
+});
+
+test("a broken media reference prevents resuming both imported and upgraded stacks", async () => {
+  for (const args of [["up", "--verify-media"], ["update", "--verify-media"], ["import-local", "--from", "legacy", "--apply"]]) {
+    const f = fixture({ failure: cmd => cmd.includes("docker/verify-media.mjs") });
+    mkdirSync(join(f.root, "legacy"));
+    await assert.rejects(f.manage(...args), /Writers remain stopped|Deployment stopped/);
+    const calls = commands(f.calls);
+    const verify = calls.findIndex(line => line.endsWith("docker/verify-media.mjs"));
+    assert.ok(verify > calls.indexOf("stop web cron"));
+    if (args[0] !== "import-local") assert.ok(verify > calls.indexOf("run --rm --no-deps migrate"));
+    assert.ok(!calls.some(line => line.startsWith("up ") && line.includes("web")));
+  }
 });
 
 test("interrupted import retains backup and does not restart writers", async () => {

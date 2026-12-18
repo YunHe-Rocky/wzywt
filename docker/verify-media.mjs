@@ -1,17 +1,21 @@
-import { mkdtemp, rmdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { PrismaClient } from "@prisma/client";
 import { runtimeEnvironment } from "./runtime-env.mjs";
 import { assertContainerStorage } from "../scripts/compose/compose-storage.mjs";
+import { auditMedia } from "../scripts/maintenance/media-audit.mjs";
 
 assertContainerStorage();
 Object.assign(process.env, runtimeEnvironment(process.env));
-const temp = await mkdtemp(join(tmpdir(), "media-check-"));
-const manifest = join(temp, "manifest.json");
+const prisma = new PrismaClient();
 try {
-  process.argv[2] = manifest;
-  await import("../scripts/maintenance/media-manifest.mjs");
+  let samples = 0;
+  const result = await auditMedia({
+    prisma, mediaRoot: process.env.MEDIA_STORAGE_DIR, avatarRoot: process.env.AVATAR_DIR,
+    visit(entry) {
+      if (!entry.ok && samples++ < 10) console.error("[media-manifest]", entry.kind, entry.recordId, entry.problem);
+    },
+  });
+  if (result.failures) throw new Error("media manifest found " + result.failures + " missing or inconsistent object(s)");
+  console.log("[media-manifest] verified " + result.total + " objects", result.counts);
 } finally {
-  await rm(manifest, { force: true });
-  await rmdir(temp);
+  await prisma.$disconnect();
 }

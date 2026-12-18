@@ -85,7 +85,8 @@ export function parseComposeEnvironment(content, declared) {
 /** Windows Compose treats '-' as a filename. Keep the workaround in production
  * transport, using a private per-call temporary file that is removed on exit. */
 export function withComposeInput(args, options, run, { platform = process.platform, temporaryRoot = tmpdir() } = {}) {
-  if (platform !== "win32" || options.input === undefined
+  // SQL import uses stdin for the dump on every platform.
+  if ((platform !== "win32" && !options.inputFile) || options.input === undefined
     || !args.some((value, index) => value === "-f" && args[index + 1] === "-")) return run(args, options);
   const directory = mkdtempSync(join(temporaryRoot, "wzywt-compose-"));
   const file = join(directory, "runtime.json");
