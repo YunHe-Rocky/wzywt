@@ -33,13 +33,13 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
-export async function requireAuth() {
+export async function requireAuth(db: Pick<typeof prisma, "user"> = prisma) {
   const session = await getSession();
   if (!session.userId) {
     throw new AuthError("UNAUTHORIZED");
   }
 
-  const user = await prisma.user.findUnique({
+  const user = await db.user.findUnique({
     where: { id: session.userId },
     select: {
       id: true,

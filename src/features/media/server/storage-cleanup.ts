@@ -5,13 +5,22 @@ import { processExpiredMediaReservations } from "./quota";
 
 const CLEANUP_PREFIX = "media_cleanup:";
 
-export async function queueMediaCleanup(storageKey: string, reason: string): Promise<void> {
-  const digest = createHash("sha256").update(storageKey).digest("hex").slice(0, 48);
-  await prisma.kvCache.upsert({
-    where: { key: `${CLEANUP_PREFIX}${digest}` },
-    create: { key: `${CLEANUP_PREFIX}${digest}`, value: JSON.stringify({ storageKey, reason, queuedAt: new Date().toISOString() }) },
-    update: { value: JSON.stringify({ storageKey, reason, queuedAt: new Date().toISOString() }) },
-  });
+export async function queueMediaCleanup(storageKey: string, reason: string, db: Pick<typeof prisma, "kvCache"> = prisma) {
+  const key = CLEANUP_PREFIX + createHash("sha256").update(storageKey).digest("hex").slice(0, 48);
+  const value = JSON.stringify({ storageKey, reason, queuedAt: new Date().toISOString() });
+  await db.kvCache.upsert({ where: { key }, create: { key, value }, update: { value } });
+  return { key, storageKey };
+}
+
+export async function finishMediaCleanup(storage: Pick<MediaStorage, "delete">, job: { key: string; storageKey: string }) {
+  try {
+    await storage.delete(job.storageKey);
+    await prisma.kvCache.deleteMany({ where: { key: job.key } });
+    return true;
+  } catch {
+    // The durable job remains available to Cron, including after a crash.
+    return false;
+  }
 }
 
 export async function deleteOrQueueMedia(
@@ -42,9 +51,8 @@ export async function processPendingMediaCleanup(
     try {
       const parsed = JSON.parse(job.value) as { storageKey?: unknown };
       if (typeof parsed.storageKey !== "string") throw new Error("INVALID_CLEANUP_JOB");
-      await storage.delete(parsed.storageKey);
-      await prisma.kvCache.delete({ where: { key: job.key } });
-      processed += 1;
+      if (await finishMediaCleanup(storage, { key: job.key, storageKey: parsed.storageKey })) processed++;
+      else failed++;
     } catch {
       failed += 1;
     }

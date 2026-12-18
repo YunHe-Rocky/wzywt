@@ -1,4 +1,4 @@
-import { withRequestCapacity } from "@/lib/request-capacity";
+import { withUploadCapacity } from "@/lib/request-capacity";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -12,7 +12,7 @@ import { getCombatVideoPolicy } from "@/features/combat-posts/server/video-polic
 
 async function handleGET(request: NextRequest) {
   try {
-    return NextResponse.json(await listCombatPosts(request.nextUrl.searchParams.get("page") || 1));
+    return NextResponse.json(await listCombatPosts(request.nextUrl.searchParams));
   } catch (error) {
     return apiErrorResponse(error);
   }
@@ -29,13 +29,14 @@ async function handlePOST(request: NextRequest) {
     try {
       const upload = await readCombatPostUpload(request, reservation.id, user.userId);
       return NextResponse.json({ post: await createCombatPost(upload.fields, upload.video, user) }, { status: 201 });
-    } finally {
+    } catch (error) {
       await releaseMediaReservation(reservation.id, user.userId).catch(() => undefined);
+      throw error;
     }
   } catch (error) {
     return apiErrorResponse(error);
   }
 }
 
-export const GET = withRequestCapacity(handleGET);
-export const POST = withRequestCapacity(handlePOST);
+export const GET = withUploadCapacity(handleGET);
+export const POST = withUploadCapacity(handlePOST);

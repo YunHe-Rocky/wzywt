@@ -3,6 +3,7 @@ import { Readable, Transform } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import busboy from "busboy";
+import { deleteOrQueueMedia } from "@/features/media/server/storage-cleanup";
 import { attachMediaReservation } from "@/features/media/server/quota";
 import {
   cleanOriginalFilename,
@@ -77,7 +78,9 @@ export async function readCombatPostUpload(
         fields: ALLOWED_FIELDS.size,
         fileSize: policy.maxBytes + 1,
         files: 1,
-        parts: ALLOWED_FIELDS.size + 1,
+        // Busboy fires partsLimit when it reaches the threshold. All four
+        // fields and the file are valid, only the next part is excessive.
+        parts: ALLOWED_FIELDS.size + 2,
         headerPairs: 50,
       },
     });
@@ -86,7 +89,7 @@ export async function readCombatPostUpload(
   }
 
   parser.on("field", (name, value, info) => {
-    if (!ALLOWED_FIELDS.has(name) || info.nameTruncated || info.valueTruncated) {
+    if (!ALLOWED_FIELDS.has(name) || Object.hasOwn(fields, name) || info.nameTruncated || info.valueTruncated) {
       fail(new ServiceError("VALIDATION_ERROR", "multipart 文本字段无效"));
       return;
     }
@@ -119,16 +122,16 @@ export async function readCombatPostUpload(
       data: chunks(),
     }).then(async (stored) => {
       if (stored.size > policy.maxBytes) {
-        await storage.delete(stored.key);
+        await deleteOrQueueMedia(storage, stored.key, "video-validation-failure");
         throw new ServiceError("PAYLOAD_TOO_LARGE", "视频超过文件大小限制");
       }
       if (stored.size === 0) {
-        await storage.delete(stored.key);
+        await deleteOrQueueMedia(storage, stored.key, "video-validation-failure");
         throw new ServiceError("VALIDATION_ERROR", "文件不能为空");
       }
       const detected = detectVideo(stored.header);
       if (!detected || detected.mimeType !== claimed.mimeType) {
-        await storage.delete(stored.key);
+        await deleteOrQueueMedia(storage, stored.key, "video-validation-failure");
         throw new ServiceError("UNSUPPORTED_MEDIA_TYPE", "仅支持真实的 MP4 或 WebM 视频");
       }
       try {
@@ -136,7 +139,7 @@ export async function readCombatPostUpload(
         if (duration > policy.maxDurationSeconds) throw new ServiceError("VALIDATION_ERROR", `视频时长不能超过 ${policy.maxDurationSeconds} 秒`);
         await attachReservation(reservationId, userId, stored.key, stored.size);
       } catch (error) {
-        await storage.delete(stored.key).catch(() => undefined);
+        await deleteOrQueueMedia(storage, stored.key, "video-inspection-failure");
         throw error;
       }
       storedVideo = {
@@ -195,7 +198,7 @@ export async function readCombatPostUpload(
     let cleanupVideo = storedVideo as StreamedCombatVideo | null;
     const pendingVideo = videoPromise as Promise<StreamedCombatVideo> | null;
     if (!cleanupVideo && pendingVideo) cleanupVideo = await pendingVideo.catch(() => null);
-    if (cleanupVideo) await storage.delete(cleanupVideo.key).catch(() => undefined);
+    if (cleanupVideo) await deleteOrQueueMedia(storage, cleanupVideo.key, "video-upload-failure");
     if (error instanceof ServiceError) throw error;
     throw new ServiceError("VALIDATION_ERROR", "multipart 请求体格式错误");
   } finally {

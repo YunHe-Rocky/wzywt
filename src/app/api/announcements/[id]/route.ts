@@ -2,6 +2,7 @@ import { withRequestCapacity } from "@/lib/request-capacity";
 export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
+import { apiErrorResponse } from "@/lib/api-errors";
 import { authorizeSuperAdmin } from "@/lib/permissions";
 import { AnnouncementValidationError } from "@/features/announcements/model";
 import {
@@ -19,7 +20,7 @@ async function handlePUT(req: NextRequest, props: { params: Promise<{ id: string
   const id = tryParseRouteId(params.id, "公告 ID");
   if (typeof id !== "number") return id;
 
-  const body = await tryReadJsonRequest(req);
+  const body = await tryReadJsonRequest(req, ["title", "version", "content", "slug", "published"], 256 * 1024);
   if (!body.ok) return body.response;
   try {
     const updated = await updateAnnouncement(
@@ -34,7 +35,7 @@ async function handlePUT(req: NextRequest, props: { params: Promise<{ id: string
     if (isAnnouncementNotFound(error)) {
       return NextResponse.json({ error: "公告不存在" }, { status: 404 });
     }
-    throw error;
+    return apiErrorResponse(error);
   }
 }
 
@@ -56,7 +57,7 @@ async function handleDELETE(req: NextRequest, props: { params: Promise<{ id: str
     if (isAnnouncementNotFound(error)) {
       return NextResponse.json({ error: "公告不存在" }, { status: 404 });
     }
-    throw error;
+    return apiErrorResponse(error);
   }
 }
 

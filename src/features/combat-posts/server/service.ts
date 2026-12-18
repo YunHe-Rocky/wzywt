@@ -2,7 +2,9 @@ import { Prisma } from "@prisma/client";
 import { isCombatModerationAction, parseByteRange } from "@/features/combat-posts/model";
 import type { StreamedCombatVideo } from "@/features/combat-posts/server/upload";
 import { consumeMediaReservation } from "@/features/media/server/quota";
-import { deleteOrQueueMedia } from "@/features/media/server/storage-cleanup";
+import { finishMediaCleanup, queueMediaCleanup } from "@/features/media/server/storage-cleanup";
+import { getMatchVisibility } from "@/features/matches/visibility";
+import { pagination, parseRouteId } from "@/lib/request-validation";
 import { requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { PermissionError } from "@/lib/permissions";
@@ -22,9 +24,49 @@ function parseText(value: unknown, label: string, min: number, max: number): str
 
 function parseOptionalId(value: unknown, label: string): number | null {
   if (value === undefined || value === null || value === "") return null;
-  const number = typeof value === "string" ? Number(value) : value;
-  if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0) throw new ServiceError("VALIDATION_ERROR", `${label}无效`);
-  return number;
+  if (typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 2_147_483_647) return value;
+  if (typeof value !== "string") throw new ServiceError("VALIDATION_ERROR", `${label}无效`);
+  return parseRouteId(value, label);
+}
+
+export async function resolveCombatPostLink(
+  tx: Pick<Prisma.TransactionClient, "tournament" | "internalMatch">,
+  user: { userId: number; role: string },
+  input: Record<string, unknown>,
+) {
+  const matchId = parseOptionalId(input.matchId, "比赛 ID");
+  const tournamentId = parseOptionalId(input.tournamentId, "赛事 ID");
+  if (matchId !== null) {
+    const match = await tx.internalMatch.findUnique({
+      where: { id: matchId },
+      select: {
+        tournamentId: true, status: true,
+        players: { where: { memberId: user.userId }, select: { memberId: true, side: true } },
+        tournament: { select: { admins: { where: { userId: user.userId }, select: { role: true } } } },
+      },
+    });
+    if (!match || !getMatchVisibility(user, match).canViewArchive) {
+      throw new ServiceError("NOT_FOUND", "关联比赛不存在或不可见");
+    }
+    if (match.status !== "SUBMITTED") throw new ServiceError("BUSINESS_VALIDATION_FAILED", "只能关联已正式提交的比赛");
+    if (tournamentId !== null && tournamentId !== match.tournamentId) throw new ServiceError("VALIDATION_ERROR", "比赛与赛事不匹配");
+    return { tournamentId: match.tournamentId, matchId };
+  }
+  if (tournamentId !== null) {
+    const room = await tx.tournament.findFirst({
+      where: {
+        id: tournamentId,
+        ...(user.role === "admin" ? {} : { OR: [
+          { isPublic: true },
+          { players: { some: { userId: user.userId } } },
+          { admins: { some: { userId: user.userId, role: { in: ["owner", "co_owner"] } } } },
+        ] }),
+      },
+      select: { id: true },
+    });
+    if (!room) throw new ServiceError("NOT_FOUND", "关联赛事不存在或不可见");
+  }
+  return { tournamentId, matchId };
 }
 
 export async function createCombatPost(
@@ -32,25 +74,15 @@ export async function createCombatPost(
   media: StreamedCombatVideo,
   user: { userId: number },
 ) {
-  const storage = getMediaStorage();
   try {
     if (!isRecord(input)) throw new ServiceError("VALIDATION_ERROR", "动态数据格式错误");
     const title = parseText(input.title, "标题", 2, 128);
     const content = parseText(input.content, "正文", 2, 10_000);
-    const matchId = parseOptionalId(input.matchId, "比赛 ID");
-    const requestedTournamentId = parseOptionalId(input.tournamentId, "赛事 ID");
-    let tournamentId = requestedTournamentId;
-    if (matchId) {
-      const match = await prisma.internalMatch.findUnique({ where: { id: matchId }, select: { tournamentId: true, status: true } });
-      if (!match) throw new ServiceError("NOT_FOUND", "关联比赛不存在");
-      if (match.status !== "SUBMITTED") throw new ServiceError("BUSINESS_VALIDATION_FAILED", "只能关联已正式提交的比赛");
-      if (requestedTournamentId && requestedTournamentId !== match.tournamentId) throw new ServiceError("VALIDATION_ERROR", "比赛与赛事不匹配");
-      tournamentId = match.tournamentId;
-    } else if (tournamentId) {
-      const exists = await prisma.tournament.count({ where: { id: tournamentId } });
-      if (!exists) throw new ServiceError("NOT_FOUND", "关联赛事不存在");
-    }
     return await prisma.$transaction(async (tx) => {
+      // The account or its permissions may have changed during a long upload.
+      const actor = await requireAuth(tx);
+      if (actor.userId !== user.userId) throw new PermissionError();
+      const { tournamentId, matchId } = await resolveCombatPostLink(tx, actor, input);
       const post = await tx.combatPost.create({
         data: {
           tournamentId,
@@ -68,24 +100,26 @@ export async function createCombatPost(
       });
       await consumeMediaReservation(tx, media.reservationId, user.userId, media.key, media.size);
       return post;
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (error) {
-    await deleteOrQueueMedia(storage, media.key, "combat-post-create-failure");
+    // The caller releases any unconsumed reservation, which owns the staged file.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+      throw new ServiceError("CONFLICT", "关联记录正在更新，请稍后重试");
+    }
     throw error;
   }
 }
 
-export async function listCombatPosts(pageValue: unknown = 1) {
+export async function listCombatPosts(params: URLSearchParams) {
   const user = await requireAuth();
-  const page = typeof pageValue === "number" ? pageValue : Number(pageValue);
-  const safePage = Number.isSafeInteger(page) && page > 0 ? page : 1;
   const pageSize = 12;
+  const { page, skip } = pagination(params, pageSize);
   const where = user.role === "admin" ? { status: { in: ["published", "hidden"] } } : { status: "published" };
   const [posts, total] = await Promise.all([
     prisma.combatPost.findMany({
       where,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      skip: (safePage - 1) * pageSize,
+      skip,
       take: pageSize,
       select: {
         id: true,
@@ -105,18 +139,11 @@ export async function listCombatPosts(pageValue: unknown = 1) {
   ]);
   return {
     posts: posts.map(({ likes, ...post }) => ({ ...post, likedByMe: likes.length > 0, videoUrl: `/api/combat-posts/${post.id}/video` })),
-    page: safePage,
+    page,
     pageSize,
     total,
     totalPages: Math.ceil(total / pageSize),
   };
-}
-
-function parseCommentCursor(value: unknown): number | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
-  const cursor = typeof value === "number" ? value : Number(value);
-  if (!Number.isSafeInteger(cursor) || cursor <= 0) throw new ServiceError("VALIDATION_ERROR", "评论游标无效");
-  return cursor;
 }
 
 export async function getCombatPost(postId: number, cursorValue?: unknown) {
@@ -142,7 +169,7 @@ export async function getCombatPost(postId: number, cursorValue?: unknown) {
   });
   if (!post || post.status === "deleted" || post.status === "deleting") throw new ServiceError("NOT_FOUND", "动态不存在");
   if (post.status !== "published" && user.role !== "admin" && post.authorId !== user.userId) throw new ServiceError("NOT_FOUND", "动态不存在");
-  const cursor = parseCommentCursor(cursorValue);
+  const cursor = parseOptionalId(cursorValue, "评论游标");
   const rows = await prisma.combatPostComment.findMany({
     where: { postId, status: "active" },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -237,9 +264,14 @@ export async function moderateCombatPost(postId: number, action: unknown) {
     });
     if (result.count === 0) throw new ServiceError("CONFLICT", "已删除或正在删除的动态不能隐藏或恢复");
   } else {
-    await prisma.combatPost.update({ where: { id: postId }, data: { status: "deleting", moderatedById: user.userId, moderatedAt: new Date() } });
-    await deleteOrQueueMedia(getMediaStorage(), post.videoStorageKey, "combat-post-deleted");
-    await prisma.combatPost.update({ where: { id: postId }, data: { status: "deleted" } });
+    const cleanup = await prisma.$transaction(async tx => {
+      const changed = await tx.combatPost.updateMany({
+        where: { id: postId, status: { in: ["published", "hidden", "deleting"] }, videoStorageKey: post.videoStorageKey },
+        data: { status: "deleted", moderatedById: user.userId, moderatedAt: new Date() },
+      });
+      return changed.count ? queueMediaCleanup(post.videoStorageKey, "combat-post-deleted", tx) : null;
+    });
+    if (cleanup) await finishMediaCleanup(getMediaStorage(), cleanup);
   }
   return { ok: true };
 }

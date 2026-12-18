@@ -1,3 +1,5 @@
+import type { NextRequest } from "next/server";
+import { rejectApiAccess, rejectOverload } from "./request-admission";
 import { randomUUID } from "node:crypto";
 import { resourceGovernor } from "./resource-governor";
 import { runtimeLog } from "./runtime-log";
@@ -5,16 +7,28 @@ import { requestContext } from "./request-context";
 import { externalRequestCost, externalRequestLane } from "@/core/resource-policy";
 import { readResourceSettings } from "@/core/resource-settings";
 
+// A full session check in the handler still precedes the first body read.
+// Run these gates here so Next does not clone or truncate multipart bodies.
+export function withUploadCapacity<A extends unknown[]>(handler: (request: NextRequest, ...args: A) => Response | Promise<Response>) {
+  return withRequestCapacity(handler, resourceGovernor, (id, request) => rejectOverload(request, id) ?? rejectApiAccess(request, id));
+}
+
 /** Hold the slot through streaming completion/cancellation, not just headers. */
-export function withRequestCapacity<Args extends unknown[]>(handler: (...args: Args) => Response | Promise<Response>, governor = resourceGovernor) {
+export function withRequestCapacity<Args extends unknown[]>(
+  handler: (...args: Args) => Response | Promise<Response>,
+  governor = resourceGovernor,
+  directAdmission?: (requestId: string, request: Args[0]) => Response | undefined,
+) {
   return async (...args: Args): Promise<Response> => {
     const request = args[0] as Request | undefined;
     const path = request?.url ? new URL(request.url).pathname : "";
     const lane = externalRequestLane(path, request?.method);
     const cost = externalRequestCost(path, request?.method, request?.headers?.get("content-type") || "");
-    const release = governor.acquireRequest(cost, lane);
-    const candidate = request?.headers?.get("x-request-id");
+    const candidate = directAdmission ? null : request?.headers?.get("x-request-id");
     const requestId = candidate && /^[\w.:-]{8,128}$/.test(candidate) ? candidate : randomUUID();
+    const rejected = directAdmission?.(requestId, args[0]);
+    if (rejected) return rejected;
+    const release = governor.acquireRequest(cost, lane);
     if (!release) return Response.json({ error: "当前访问繁忙，请稍后重试", code: "RESOURCE_BUSY", requestId }, {
       status: 503, headers: { "Retry-After": "2", "Cache-Control": "no-store", "x-request-id": requestId },
     });

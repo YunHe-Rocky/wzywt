@@ -62,7 +62,7 @@ export const listAdminAnnouncements = (): Promise<ApiResult<AnnouncementListResp
   apiRequest("/api/admin/announcements");
 
 export const createAdminAnnouncement = (
-  body: AnnouncementWriteInput,
+  body: Pick<AnnouncementWriteInput, "version" | "title" | "content">,
 ): Promise<ApiResult<AnnouncementMutationResponse>> =>
   jsonRequest("/api/admin/announcements", "POST", body);
 

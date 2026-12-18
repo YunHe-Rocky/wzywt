@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { MATCH_SCREENSHOT_TYPES, parseSplitSnapshot, type MatchScreenshotType } from "@/features/matches/model";
 import { getMatchVisibility } from "@/features/matches/visibility";
 import { attachMediaReservation, consumeMediaReservation, releaseMediaReservation, reserveMediaUpload } from "@/features/media/server/quota";
-import { deleteOrQueueMedia } from "@/features/media/server/storage-cleanup";
+import { deleteOrQueueMedia, finishMediaCleanup, queueMediaCleanup } from "@/features/media/server/storage-cleanup";
 import { requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { validateScreenshotFile } from "@/lib/media-validation";
@@ -264,12 +264,16 @@ export async function uploadMatchScreenshot(
   const storage = getMediaStorage();
   const reservation = await reserveMediaUpload(actorUserId, "match-screenshot", media.data.byteLength);
   let stored: { key: string; size: number } | null = null;
+  let attached = false;
   try {
     stored = await storage.save({ namespace: "match-screenshots", extension: media.extension, data: media.data });
     const saved = stored;
     await attachMediaReservation(reservation.id, actorUserId, saved.key, saved.size);
+    attached = true;
     const sha256 = createHash("sha256").update(media.data).digest("hex");
     const result = await prisma.$transaction(async (tx) => {
+      const current = await requireTournamentMatchManager(tournamentId, tx);
+      if (current.userId !== actorUserId) throw new PermissionError();
       const claimed = await tx.internalMatch.updateMany({
         where: {
           id: matchId,
@@ -329,15 +333,15 @@ export async function uploadMatchScreenshot(
         data: { status: count === MATCH_SCREENSHOT_TYPES.length ? "UPLOADED" : "DRAFT" },
       });
       await consumeMediaReservation(tx, reservation.id, actorUserId, saved.key, saved.size);
-      return { screenshot, previousStorageKey: previous?.storageKey ?? null };
+      const cleanup = previous && previous.storageKey !== saved.key
+        ? await queueMediaCleanup(previous.storageKey, "screenshot-replaced", tx) : null;
+      return { screenshot, cleanup };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-    if (result.previousStorageKey && result.previousStorageKey !== saved.key) {
-      await deleteOrQueueMedia(storage, result.previousStorageKey, "screenshot-replaced");
-    }
+    if (result.cleanup) await finishMediaCleanup(storage, result.cleanup);
     return result.screenshot;
   } catch (error) {
     await releaseMediaReservation(reservation.id, actorUserId).catch(() => undefined);
-    if (stored) await deleteOrQueueMedia(storage, stored.key, "screenshot-database-failure");
+    if (stored && !attached) await deleteOrQueueMedia(storage, stored.key, "screenshot-database-failure");
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
       throw new ServiceError("CONFLICT", "并发截图上传冲突，请刷新后重试");
     }

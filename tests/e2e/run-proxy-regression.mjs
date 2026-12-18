@@ -87,7 +87,9 @@ http {
     server_name localhost;
     ssl_certificate ${quote(cert)};
     ssl_certificate_key ${quote(key)};
+    client_max_body_size 16m;
     location / {
+      proxy_request_buffering off;
       proxy_pass http://127.0.0.1:8001;
       proxy_http_version 1.1;
       proxy_set_header Host localhost:8001;
@@ -116,7 +118,7 @@ http {
     // test-resource-http separately verifies shedding at 2 RPS, burst 3.
     RESOURCE_EXTERNAL_RPS: "60", RESOURCE_EXTERNAL_BURST: "96",
     APP_RELEASE_ID: "", REDIS_URL: "", REDIS_REQUIRED: "0", SESSION_COOKIE_SECURE: "",
-    MEDIA_STORAGE_DIR: join(directory, "media"), AVATAR_DIR: join(directory, "avatars"),
+    E2E_ISOLATED_MEDIA: "1", MEDIA_STORAGE_DIR: join(directory, "media"), AVATAR_DIR: join(directory, "avatars"),
     ...(!local ? { NODE_EXTRA_CA_CERTS: cert } : {}) };
   background(process.execPath, ["scripts/runtime/web-server.mjs", "-H", "127.0.0.1", "-p", "8001"], "next", env);
   if (!local) {

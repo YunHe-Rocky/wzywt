@@ -99,6 +99,12 @@ export async function updateAnnouncement(id: number, input: unknown) {
   }
 
   const patch = input as Record<string, unknown>;
+  if ("published" in patch && typeof patch.published !== "boolean") {
+    throw new AnnouncementValidationError("发布状态必须是布尔值");
+  }
+  if ("slug" in patch && (typeof patch.slug !== "string" || !validSlug(patch.slug.trim()))) {
+    throw new AnnouncementValidationError("公告标识无效");
+  }
   if (Object.keys(patch).length === 1 && typeof patch.published === "boolean") {
     return prisma.announcement.update({
       where: { id },
@@ -113,9 +119,7 @@ export async function updateAnnouncement(id: number, input: unknown) {
   });
   if (!current) throw new AnnouncementValidationError("公告不存在");
 
-  const requestedSlug = typeof patch.slug === "string" && patch.slug.trim()
-    ? patch.slug.trim().slice(0, 64)
-    : current.slug;
+  const requestedSlug = typeof patch.slug === "string" ? patch.slug.trim() : current.slug;
   if (!validSlug(requestedSlug)) throw new AnnouncementValidationError("公告标识无效");
   const slug = await getUniqueSlug(requestedSlug, id);
 

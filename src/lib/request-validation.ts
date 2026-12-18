@@ -105,16 +105,28 @@ export function singleQuery(params: URLSearchParams, name: string): string | nul
   return values[0] ?? null;
 }
 
-export async function tryReadJsonRequest<T = unknown>(
+export function pagination(params: URLSearchParams, pageSize: number) {
+  const page = parseRouteId(singleQuery(params, "page") ?? "1", "页码");
+  const skip = (page - 1) * pageSize;
+  if (skip > 2_147_483_647) throw new ServiceError("VALIDATION_ERROR", "页码超出范围");
+  return { page, skip };
+}
+
+export function booleanQuery(params: URLSearchParams, name: string): boolean {
+  const value = singleQuery(params, name);
+  if (value === null || value === "false") return false;
+  if (value === "true") return true;
+  throw new ServiceError("VALIDATION_ERROR", "查询参数必须为 true 或 false");
+}
+
+export async function tryReadJsonRequest(
   request: Request,
-  maxBytes = 256 * 1024,
-): Promise<JsonRequestResult<T>> {
+  keys: readonly string[],
+  maxBytes = 4096,
+): Promise<JsonRequestResult<Record<string, unknown>>> {
   try {
-    const value = await readJsonRequest(request, maxBytes);
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-      throw new ServiceError("VALIDATION_ERROR", "JSON 请求体必须为对象");
-    }
-    return { ok: true, value: value as T };
+    const value = await readJsonObject(request, keys, maxBytes);
+    return { ok: true, value };
   } catch (error) {
     const serviceError = error instanceof ServiceError
       ? error

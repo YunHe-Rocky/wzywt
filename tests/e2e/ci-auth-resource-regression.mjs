@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { readFile, readdir } from "node:fs/promises";
 import bcrypt from "bcryptjs";
 import { PrismaClient } from "@prisma/client";
 import { request } from "playwright";
@@ -37,16 +40,18 @@ async function login(page, prefix) {
   await page.goto(`${baseUrl}${prefix}/login?redirect=${encodeURIComponent(`${prefix}/me?tab=history#recent`)}`, { waitUntil: "domcontentloaded" });
   await page.locator("#username").fill(username);
   await page.locator("#password").fill(password);
-  const loginResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/auth/login");
-  const initialProfile = profileReady(page);
-  await page.getByRole("button", { name: "登录", exact: true }).click();
-  const setCookie = await (await loginResponse).headerValue("set-cookie");
+  const [loginResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/auth/login"),
+    profileReady(page),
+    page.getByRole("button", { name: "登录", exact: true }).click(),
+  ]);
+  assert.equal(loginResponse.status(), 200);
+  const setCookie = await loginResponse.headerValue("set-cookie");
   // WebKit on Windows reports None even for addCookies({sameSite: "Lax"}).
   // Assert our real response's contract, plus actual persistence below.
   assert.match(setCookie || "", /;\s*SameSite=Lax(?:;|$)/i);
   await page.waitForURL((url) => !url.pathname.endsWith("/login"), { timeout: 15_000 });
   await page.getByRole("button", { name: "打开用户菜单" }).waitFor();
-  await initialProfile;
   assert.equal(new URL(page.url()).origin, baseUrl);
   assert.equal(new URL(page.url()).pathname, `${prefix}/me`);
   assert.equal(new URL(page.url()).searchParams.get("tab"), "history");
@@ -77,9 +82,11 @@ async function changeRecoveryQuestion(page, context) {
     await dialog.getByLabel("新安全问题").selectOption("__custom__");
     await dialog.getByLabel("自定义问题").fill("CI recovery question");
     await dialog.getByLabel("新安全答案").fill("fixture-answer");
-    const save = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/auth/security-question");
-    await dialog.getByRole("button", { name: "保存安全问题" }).click();
-    assert.equal((await save).status(), 200);
+    const [save] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/auth/security-question"),
+      dialog.getByRole("button", { name: "保存安全问题" }).click(),
+    ]);
+    assert.equal(save.status(), 200);
     await dialog.waitFor({ state: "hidden" });
     const refreshed = await context.request.get(baseUrl + "/api/auth/me");
     assert.equal((await refreshed.json()).user?.securityQuestion, "CI recovery question");
@@ -97,6 +104,103 @@ async function assertPrivateDenied(client, leaseId) {
   }
 }
 
+async function rejectUnknownFields(client) {
+  const match = baseUrl + "/api/tournaments/1/matches/1";
+  for (const url of [baseUrl + "/api/combat-posts", baseUrl + "/api/me/avatar", match + "/screenshots/SCORE"]) {
+    const result = await client.post(url, { headers: { Origin: "https://untrusted.invalid", "X-Request-Id": "external-value" } });
+    assert.equal(result.status(), 403, url);
+    assert.notEqual(result.headers()["x-request-id"], "external-value");
+    assert.equal((await result.json()).code, "ORIGIN_REJECTED");
+  }
+  for (const [method, url] of [
+    ["POST", baseUrl + "/api/resources/leases"], ["PATCH", baseUrl + "/api/resources/leases"],
+    ["DELETE", baseUrl + "/api/resources/leases"], ["PUT", match + "/confirmation"],
+    ["POST", match + "/submit"], ["POST", match + "/disputes"], ["POST", match + "/tactics/red"],
+    ["PATCH", match + "/tactics/red/layers/1"], ["DELETE", match + "/tactics/red/markers/1"],
+    ["PUT", match + "/tactics/red/layers/1/route"], ["POST", baseUrl + "/api/combat-posts/1/comments"],
+  ]) {
+    const result = await client.fetch(url, { method, data: { unexpectedField: "invalid" } });
+    assert.equal(result.status(), 400, method + " " + url);
+    assert.equal((await result.json()).code, "VALIDATION_ERROR");
+  }
+  for (const path of ["announcements?full=true&full=false", "resources/data?leaseId=1&leaseId=2&resource=home",
+    "combat-posts?page=1&page=2", "combat-posts?page=1e2", "combat-posts/1?commentCursor=1&commentCursor=2"]) {
+    const result = await client.get(baseUrl + "/api/" + path);
+    assert.equal(result.status(), 400, path);
+    assert.equal((await result.json()).code, "VALIDATION_ERROR");
+  }
+}
+
+async function exerciseUploadAndRevocation(context, authorId, revoke) {
+  const bytes = await readFile("tools/promotional-video/yanwu-arena-promo-1080p.mp4");
+  const url = baseUrl + "/api/combat-posts";
+  const title = "CI video " + randomUUID();
+  const file = { name: "sample.mp4", mimeType: "video/mp4", buffer: bytes };
+  const created = await context.request.post(url, { multipart: { title, content: "CI fixture", video: file } });
+  assert.equal(created.status(), 201, "the Web entry must accept a valid MP4");
+  const { post } = await created.json();
+  const row = await prisma.combatPost.findUniqueOrThrow({ where: { id: post.id } });
+  assert.equal(row.authorId, authorId);
+  assert.equal(row.sha256, createHash("sha256").update(bytes).digest("hex"));
+  assert.equal(row.size, bytes.length);
+  const range = await context.request.get(url + "/" + post.id + "/video", { headers: { Range: "bytes=100-299" } });
+  assert.equal(range.status(), 206);
+  assert.deepEqual(await range.body(), bytes.subarray(100, 300));
+
+  // Keep the final bytes back until the server owns a reservation. Revoking
+  // the cookie before the first byte would only test the entry check.
+  const cookie = (await context.cookies(baseUrl)).find(item => item.name === "wzyt_session");
+  assert.ok(cookie);
+  const boundary = "ci-" + randomUUID();
+  const start = Buffer.from([
+    "--" + boundary, 'Content-Disposition: form-data; name="title"', "", title,
+    "--" + boundary, 'Content-Disposition: form-data; name="content"', "", "revoked before commit",
+    "--" + boundary, 'Content-Disposition: form-data; name="video"; filename="revoked.mp4"', "Content-Type: video/mp4", "", "",
+  ].join("\r\n"));
+  const end = Buffer.from("\r\n--" + boundary + "--\r\n");
+  const send = url.startsWith("https:") ? httpsRequest : httpRequest;
+  const stream = send(url, { method: "POST", timeout: 25_000, headers: {
+    Cookie: cookie.name + "=" + cookie.value, Origin: baseUrl, "Content-Type": "multipart/form-data; boundary=" + boundary,
+    "Content-Length": String(start.length + bytes.length + end.length),
+  } });
+  stream.on("timeout", () => stream.destroy(new Error("upload timed out")));
+  const completed = new Promise(resolve => {
+    stream.once("response", response => { response.resume(); resolve({ status: response.statusCode }); });
+    stream.once("error", error => resolve({ error }));
+    stream.once("close", () => resolve({ error: new Error("stream closed before receipt") }));
+  });
+  try {
+    stream.write(start);
+    stream.write(bytes.subarray(0, 64 * 1024));
+    const pending = { userId: authorId, kind: "combat-video" };
+    const until = Date.now() + 12_000;
+    while (!await prisma.mediaUploadReservation.count({ where: pending })) {
+      if (stream.destroyed || Date.now() >= until) {
+        stream.destroy();
+        const result = await completed;
+        throw result.error || new Error("no in-flight reservation, HTTP " + result.status);
+      }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    await revoke();
+    stream.write(bytes.subarray(64 * 1024));
+    stream.end(end);
+    const result = await completed;
+    if (result.error) throw result.error;
+    assert.equal(result.status, 401, "revocation while uploading must prevent publication");
+    assert.equal(await prisma.mediaUploadReservation.count({ where: pending }), 0);
+    assert.equal(await prisma.combatPost.count({ where: { authorId } }), 1);
+    const usage = await prisma.mediaUploadUsage.findMany({ where: { userId: authorId } });
+    assert.deepEqual(usage.map(entry => Number(entry.bytes)), [bytes.length]);
+    const files = await readdir(process.env.MEDIA_STORAGE_DIR, { recursive: true, withFileTypes: true });
+    const videos = files.filter(entry => entry.isFile() && entry.name.endsWith(".mp4"));
+    assert.deepEqual(videos.map(entry => entry.name), [row.videoStorageKey.split("/").at(-1)]);
+    console.log("MP4 upload, range read, mid-stream session revocation and quota cleanup passed.");
+  } finally {
+    stream.destroy();
+  }
+}
+
 async function acquirePrivate(client) {
   const response = await client.post(`${baseUrl}/api/resources/leases`, { data: { page: "tournaments" } });
   assert.equal(response.status(), 200);
@@ -108,7 +212,7 @@ assert.equal(new URL(baseUrl).protocol, process.env.DEPLOY_ENVIRONMENT === "loca
 try {
 for (const profile of selectedProfiles()) {
 username = `ci_e2e_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-await prisma.user.create({
+const fixture = await prisma.user.create({
   data: {
     username,
     passwordHash: await bcrypt.hash(password, 10),
@@ -130,41 +234,47 @@ try {
 
   // The mobile message panel starts this read on first intersection. A
   // navigation while WebKit is still reading it can look like a CORS failure.
-  const newsRead = page.waitForResponse(response => {
-    const url = new URL(response.url());
-    return url.pathname === "/api/resources/data" && url.searchParams.get("resource") === "home.official-news";
-  });
-  const publicLeaseResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/resources/leases");
-  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-  await page.locator("h1").waitFor();
-  await page.getByRole("link", { name: "登录" }).waitFor();
-  if (profile.prefix === "/m") await page.getByRole("button", { name: "消息", exact: true }).click();
-  await assert.doesNotReject(async () => {
-    await page.getByRole("heading", { name: "演武公告", exact: true }).waitFor();
-  });
-  await page.getByRole("heading", { name: "演武公告", exact: true }).scrollIntoViewIfNeeded();
-  const news = await newsRead;
+  const [news, publicLeaseResponse] = await Promise.all([
+    page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/resources/data" && url.searchParams.get("resource") === "home.official-news";
+    }),
+    page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/resources/leases"),
+    (async () => {
+      await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+      // Streaming SSR can briefly leave a hidden copy of the page in the DOM.
+      await page.getByRole("heading", { level: 1, name: "内战组局", exact: true }).waitFor();
+      await page.getByRole("link", { name: "登录", exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelectorAll("#arena-title").length === 1);
+      if (profile.prefix === "/m") await page.getByRole("button", { name: "消息", exact: true }).click();
+      const heading = page.getByRole("heading", { name: "演武公告", exact: true });
+      await heading.waitFor();
+      await heading.scrollIntoViewIfNeeded();
+    })(),
+  ]);
   assert.equal(news.status(), 200);
   await news.json();
   await page.getByText("正在读取资讯…", { exact: true }).waitFor({ state: "hidden" });
-  const publicLease = (await (await publicLeaseResponse).json()).lease;
+  const publicLease = (await publicLeaseResponse.json()).lease;
   assert.equal(publicLease.page, "home");
   assert.equal(publicLease.userId, null, "anonymous homepage must receive a public resource lease");
 
   await login(page, profile.prefix);
-  const lobbyReady = page.waitForResponse(response => response.request().method() === "POST"
+  const waitForLease = () => page.waitForResponse(response => response.request().method() === "POST"
     && new URL(response.url()).pathname === "/api/resources/leases");
-  await page.goto(`${baseUrl}${profile.prefix}/tournaments`, { waitUntil: "domcontentloaded" });
-  assert.equal((await (await lobbyReady).json()).lease?.page, "tournaments");
+  const [lobbyReady] = await Promise.all([
+    waitForLease(),
+    page.goto(`${baseUrl}${profile.prefix}/tournaments`, { waitUntil: "domcontentloaded" }),
+  ]);
+  assert.equal((await lobbyReady.json()).lease?.page, "tournaments");
   await page.waitForURL((url) => url.pathname === `${profile.prefix}/tournaments`);
   await page.getByRole("heading", { name: "赛事大厅" }).waitFor();
   await page.getByRole("button", { name: "打开用户菜单" }).waitFor();
 
-  const privateLeaseResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/resources/leases");
-  await page.reload({ waitUntil: "domcontentloaded" });
+  const [privateLeaseResponse] = await Promise.all([waitForLease(), page.reload({ waitUntil: "domcontentloaded" })]);
   await page.getByRole("heading", { name: "赛事大厅" }).waitFor();
   await page.waitForFunction(() => !document.body.textContent?.includes("页面资源加载失败"));
-  const expiredLease = (await (await privateLeaseResponse).json()).lease?.id;
+  const expiredLease = (await privateLeaseResponse.json()).lease?.id;
   assert.ok(expiredLease, "authenticated tournament page must receive a private lease");
   const releaseStatus = await page.evaluate(async (leaseId) => {
     const response = await fetch("/api/resources/leases", {
@@ -175,12 +285,10 @@ try {
     return response.status;
   }, expiredLease);
   assert.equal(releaseStatus, 200);
-  const reacquireResponse = page.waitForResponse((response) => (
-    response.request().method() === "POST"
-      && new URL(response.url()).pathname === "/api/resources/leases"
-  ));
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  const recoveredLeaseResponse = await reacquireResponse;
+  const [recoveredLeaseResponse] = await Promise.all([
+    waitForLease(),
+    page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))),
+  ]);
   const recoveredLeaseBody = await recoveredLeaseResponse.json();
   assert.equal(recoveredLeaseResponse.status(), 200,
     `${profile.name} lease restoration failed (${recoveredLeaseBody.code || "unknown"})`);
@@ -213,7 +321,13 @@ try {
   await changeRecoveryQuestion(page, context);
   const revokedLease = await acquirePrivate(context.request);
   assert.equal((await context.request.get(`${baseUrl}/api/resources/data`, { params: { leaseId: revokedLease, resource: "tournaments.lobby" } })).status(), 200);
-  await prisma.user.update({ where: { username }, data: { sessionVersion: { increment: 1 } } });
+  const revoke = () => prisma.user.update({ where: { id: fixture.id }, data: { sessionVersion: { increment: 1 } } });
+  if (profile.name === "chromium-desktop" && process.env.E2E_ISOLATED_MEDIA === "1") {
+    await rejectUnknownFields(context.request);
+    await exerciseUploadAndRevocation(context, fixture.id, revoke);
+  } else {
+    await revoke();
+  }
   assert.equal((await (await context.request.get(`${baseUrl}/api/auth/me`)).json()).user, null, "old sessionVersion must fail closed");
   await assertPrivateDenied(context.request, revokedLease);
 
@@ -244,7 +358,9 @@ try {
   await context.close();
 } finally {
   await browser?.close();
-  await prisma.user.deleteMany({ where: { username } });
+  await prisma.combatPost.deleteMany({ where: { authorId: fixture.id } });
+  await prisma.mediaUploadUsage.deleteMany({ where: { userId: fixture.id } });
+  await prisma.user.deleteMany({ where: { username, id: fixture.id } });
   await prisma.authRateLimit.deleteMany({ where: { scope: "login_account", keyHash: createHash("sha256").update(`login_account:${username}`).digest("hex") } });
 }
 console.log(`${profile.name}: ${new URL(baseUrl).protocol === "https:" ? "HTTPS proxy" : "local HTTP"}, public home, query return, Secure Cookie, refresh, lease recovery, logout, re-login, revoked version and lost cookie passed.`);

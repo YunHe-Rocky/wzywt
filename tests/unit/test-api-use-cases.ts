@@ -16,7 +16,8 @@ import { parsePreferences, parsePower } from "../../src/features/profile/server/
 import { changeAccount, listUsers, listAdminTournaments, removeAccount } from "../../src/features/admin/server/directory";
 import { publishedChangelog } from "../../src/features/announcements/server/service";
 import { listHeroes } from "../../src/features/heroes/server/list";
-import { readJsonObject, singleQuery } from "../../src/lib/request-validation";
+import { updateAnnouncement } from "../../src/features/announcements/server/service";
+import { booleanQuery, readJsonObject, singleQuery } from "../../src/lib/request-validation";
 import { ROLES } from "../../src/core/game";
 import { prepareAvatar } from "../../src/features/profile/server/account";
 import { coalesceProbe } from "../../src/features/monitor/readiness";
@@ -91,6 +92,16 @@ async function verifyWriteValidation() {
   });
   await assert.rejects(readJsonObject(json({ banned: true, userId: 9 }), ["banned"]), ServiceError);
   assert.throws(() => singleQuery(new URLSearchParams("id=1&id=2"), "id"), ServiceError);
+  for (const invalid of ["full=1", "full=yes", "full=", "full=true&full=false"]) {
+    assert.throws(() => booleanQuery(new URLSearchParams(invalid), "full"), ServiceError);
+  }
+  assert.equal(booleanQuery(new URLSearchParams("full=true"), "full"), true);
+  assert.equal(booleanQuery(new URLSearchParams("full=false"), "full"), false);
+  assert.equal(booleanQuery(new URLSearchParams(), "full"), false);
+  for (const slug of ["../draft", "", ".", "ab".repeat(33), 42]) {
+    await assert.rejects(updateAnnouncement(1, { slug, title: "通知", version: "2", content: "变更" }), /公告标识无效/);
+  }
+  await assert.rejects(updateAnnouncement(1, { published: "false" }), /发布状态/);
   await assert.rejects(changeAccount(1, 1, { banned: true }), ServiceError);
   await assert.rejects(removeAccount(1, 1), ServiceError);
   for (const raw of ["0", "1.1", "01", "2abc", "0x10", "2147483647", "1&page=2"]) {

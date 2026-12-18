@@ -1,21 +1,14 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { PermissionError } from "@/lib/permissions";
-import { parseRouteId, singleQuery } from "@/lib/request-validation";
+import { pagination, singleQuery } from "@/lib/request-validation";
 import { ServiceError } from "@/lib/service-error";
 import { deleteUserAndOwnedTournaments } from "@/features/users/server/deleteUser";
 
 const pageSize = 20;
 
-function pagination(params: URLSearchParams) {
-  const page = parseRouteId(singleQuery(params, "page") ?? "1", "页码");
-  const skip = (page - 1) * pageSize;
-  if (skip > 2_147_483_647) throw new ServiceError("VALIDATION_ERROR", "页码超出范围");
-  return { page, skip };
-}
-
 export async function listUsers(params: URLSearchParams) {
-  const { page, skip } = pagination(params);
+  const { page, skip } = pagination(params, pageSize);
   const search = singleQuery(params, "search")?.trim() || "";
   if (search.length > 32) throw new ServiceError("VALIDATION_ERROR", "用户名检索词过长");
   const where: Prisma.UserWhereInput = {
@@ -32,7 +25,7 @@ export async function listUsers(params: URLSearchParams) {
 }
 
 export async function listAdminTournaments(params: URLSearchParams) {
-  const { page, skip } = pagination(params);
+  const { page, skip } = pagination(params, pageSize);
   const total = await prisma.tournament.count();
   const rows = skip >= total ? [] : await prisma.tournament.findMany({
     skip, take: pageSize, orderBy: [{ createdAt: "desc" }, { id: "desc" }],

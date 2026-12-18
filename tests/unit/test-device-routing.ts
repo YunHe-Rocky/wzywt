@@ -1,10 +1,22 @@
 import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
-import { middleware } from "../../src/middleware";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
+import { config, middleware } from "../../src/middleware";
 import { resolveSessionCookieSecure } from "../../src/lib/session-config";
 // Routing/auth boundaries are exercised separately from enabled-mode pressure
 // admission and streaming regressions in test-resource-governor.mjs.
 process.env.RESOURCE_GOVERNOR_ENABLED = "0";
+
+for (const endpoint of ["combat-posts", "me/avatar", "tournaments/1/matches/2/screenshots/SCORE"]) {
+  const url = "/api/" + endpoint;
+  assert.equal(unstable_doesMiddlewareMatch({ config, url }), false, "multipart bodies must not be cloned: " + url);
+  for (const suffix of ["/next", "/secret.jpg"]) {
+    assert.equal(unstable_doesMiddlewareMatch({ config, url: url + suffix }), true, "neighboring routes must retain admission: " + url + suffix);
+  }
+}
+for (const url of ["/api/combat-posts/1/video", "/api/combat-posts-edit", "/api/me/avatar-backup", "/api/me", "/api/auth/login", "/api/x.png", "/m/me", "/"]) {
+  assert.equal(unstable_doesMiddlewareMatch({ config, url }), true, url);
+}
 
 const desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36";
 const mobile = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148";
