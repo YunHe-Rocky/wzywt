@@ -96,7 +96,7 @@ export function HomeRoomBoard({
         disabled={refreshing} aria-label="刷新公开房间" title="刷新公开房间">
         <ArenaIcon name="refresh" width="17" height="17" />
       </button>}
-      <Link href={`${prefix}/tournaments`} className={styles.all}>全部房间<ArenaIcon name="chevron" width="15" height="15" /></Link>
+      <Link prefetch={false} href={`${prefix}/tournaments`} className={styles.all}>全部房间<ArenaIcon name="chevron" width="15" height="15" /></Link>
     </header>
     {!loading && !error && <div className={styles.update} role="status">
       {refreshing ? "正在刷新房间…" : refreshFailed ? "刷新失败，仍显示上次的房间列表" : ""}
@@ -107,7 +107,7 @@ export function HomeRoomBoard({
       rooms.length === 0 ? <div className={styles.empty}>
         <span className={styles.emptyIcon}><ArenaIcon name="users" width="23" height="23" /></span>
         <div><h3>暂无公开房间</h3><p>可以自己开一局，或粘贴好友发来的组队邀请。</p></div>
-        <Link href={prefix + "/tournaments#create-room"}><ArenaIcon name="plus" width="16" height="16" />开一局</Link>
+        <Link prefetch={false} href={prefix + "/tournaments#create-room"}><ArenaIcon name="plus" width="16" height="16" />开一局</Link>
       </div> : <div className={styles.list}>
         {rooms.slice(0, 6).map(room => {
           const count = room._count.players;
@@ -120,7 +120,7 @@ export function HomeRoomBoard({
             </span>
             <div className={styles.identity}>
               <div className={styles.roomTitle}>
-                <h3><Link href={href}>{room.name}</Link></h3>
+                <h3><Link prefetch={false} href={href}>{room.name}</Link></h3>
                 <span className={styles.status}>{availability(room, open)}</span>
               </div>
               {room.announcement && <p>{room.announcement}</p>}
@@ -139,7 +139,7 @@ export function HomeRoomBoard({
               </button>
               <time className={styles.deadline} dateTime={room.deadline}><ArenaIcon name="clock" width="12" height="12" />{deadlineFormat.format(new Date(room.deadline))} 截止</time>
             </div>
-            <Link href={href} className={styles.enter} aria-label={`进入房间：${room.name}`}>
+            <Link prefetch={false} href={href} className={styles.enter} aria-label={`进入房间：${room.name}`}>
               {open ? "进房" : "查看"}<ArenaIcon name="arrow" width="15" height="15" />
             </Link>
             <div id={`seat-detail-${room.id}`} hidden={!expanded} className={styles.detail}>

@@ -2,6 +2,7 @@ import type { CronWorker } from "@/features/cron/worker";
 
 let worker: CronWorker | null = null;
 let stopping = false;
+let disconnect: (() => void) | undefined;
 
 async function bootstrap(): Promise<void> {
   const args = process.argv.slice(2);
@@ -19,12 +20,15 @@ async function bootstrap(): Promise<void> {
   // Decide before loading env files or importing modules that construct clients.
   Object.assign(process.env, { NODE_ENV: mode });
   const { startCronWorker } = await import("@/features/cron/worker");
+  const { startYunaxis } = await import("./runtime/yunaxis.mjs");
+  disconnect = await startYunaxis();
   worker = startCronWorker();
 }
 
 async function shutdown(signal: NodeJS.Signals): Promise<void> {
   if (stopping) return;
   stopping = true;
+  disconnect?.();
   console.log(`[cron] Received ${signal}, stopping...`);
   try {
     await worker?.stop();
@@ -39,6 +43,7 @@ process.once("SIGINT", () => void shutdown("SIGINT"));
 process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
 void bootstrap().catch((error) => {
+  disconnect?.();
   console.error("[cron] bootstrap failed", error instanceof Error ? error.message : error);
   process.exit(1);
 });

@@ -677,7 +677,7 @@ START_TIME="$(date +%s)"
 mkdir -- "$RELEASE_DIR"
 
 log "prepare release $RELEASE_ID from $TARGET_REF"
-"$GIT_BIN" -C "$SOURCE_DIR" archive --format=tar "$TARGET_REF" | "$TAR_BIN" -xf - -C "$RELEASE_DIR"
+"$GIT_BIN" -C "$SOURCE_DIR" archive --format=tar "$TARGET_REF" -- . ':(exclude)tools' ':(exclude)tests' ':(exclude).github' | "$TAR_BIN" -xf - -C "$RELEASE_DIR"
 [[ -f "$RELEASE_DIR/scripts/maintenance/redis-doctor.mjs" ]] \
   || fail "target $TARGET_REF ($TARGET_COMMIT) lacks the Redis deployment fix; merge the fix into the selected deployment branch first"
 [[ -f "$RELEASE_DIR/$PM2_CONFIG" ]] || fail "PM2 config is missing from release: $PM2_CONFIG"
@@ -695,6 +695,15 @@ log "verify Redis authentication with the release environment before build"
 
 log "build before touching the running service"
 "$NPM_BIN" run build
+# Only the new, unactivated release is trimmed. Keep the running and previous
+# releases untouched, including their rollback dependencies.
+if [[ -f package.json && -f package-lock.json ]] && "$NODE_BIN" -e 'const p=require("./package.json");process.exit(p.dependencies?.tsx && p.dependencies?.prisma ? 0 : 1)'; then
+  "$NPM_BIN" prune --omit=dev --ignore-scripts --offline --no-audit --no-fund
+  "$NODE_BIN" -e 'require("@prisma/client");require.resolve("tsx");require.resolve("prisma/build/index.js")'
+  if [[ -d .next/cache && ! -L .next && ! -L .next/cache && "$(pwd -P)" == "$(readlink -f -- "$RELEASE_DIR")" ]]; then
+    rm -rf -- .next/cache
+  fi
+fi
 
 log "create database backup"
 "$NODE_BIN" scripts/maintenance/db-backup.mjs "$BACKUP_DIR"

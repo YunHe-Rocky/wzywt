@@ -164,6 +164,7 @@ const scenarios = [
     await addPoint(page, 0.3, 0.4);
     assert.equal(await draft(page).count(), 1);
     await select(page, "转线");
+    await selected(page, "转线");
     assert.equal(await draft(page).count(), 0, "unsaved route leaked into a different blank layer");
     assert.equal(await page.getByRole("button", { name: "撤销", exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole("button", { name: "保存路线", exact: true }).isDisabled(), true);

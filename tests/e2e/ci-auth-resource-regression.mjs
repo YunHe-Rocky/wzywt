@@ -44,7 +44,15 @@ async function login(page, prefix) {
   const cookie = (await page.context().cookies()).find((item) => item.name === "wzyt_session");
   assert.ok(cookie?.httpOnly, "real session must be stored as HttpOnly");
   assert.equal(cookie.secure, process.env.DEPLOY_ENVIRONMENT !== "local", "session Secure must match the tested deployment mode");
+  // Wait for the hydrated profile, including its data requests. networkidle
+  // can precede hydration on WebKit and a subsequent goto aborts them.
+  const profileReads = ["roles", "heroes"].map(name => page.waitForResponse(response =>
+    response.request().method() === "GET" && new URL(response.url()).pathname === "/api/users/me/" + name));
   await page.reload({ waitUntil: "networkidle" });
+  for (const response of await Promise.all(profileReads)) {
+    assert.equal(response.status(), 200, response.url());
+    await response.json();
+  }
   assert.equal((await (await page.context().request.get(`${baseUrl}/api/auth/me`)).json()).user?.username, username,
     "session must survive a page refresh");
 }

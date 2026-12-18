@@ -86,7 +86,7 @@ export function Header() {
   return <>
     <header className="edition-header">
       <div className="edition-masthead">
-        <Link href={home} className="header-brand-link edition-brand" aria-label="王者演武堂首页">
+        <Link prefetch={false} href={home} className="header-brand-link edition-brand" aria-label="王者演武堂首页">
           <span className="edition-seal" aria-hidden="true" />
           <span>王者演武堂</span>
         </Link>
@@ -94,7 +94,7 @@ export function Header() {
           {mainSections.map(({ path, label }) => {
             const selected = path === "/" ? basePath === "/" : basePath === path || basePath.startsWith(path + "/");
             return <Link key={path} href={path === "/" ? home : prefix + path}
-              prefetch={path === "/me" || path === "/combat" ? false : undefined}
+              prefetch={false}
               aria-current={selected ? "page" : undefined}>{path === "/" ? "首页" : label}</Link>;
           })}
         </nav>
@@ -112,9 +112,9 @@ export function Header() {
                 </button>
                 {menuOpen && <div className="edition-menu" id="header-user-menu" aria-label="用户操作">
                   <strong>{user.username}</strong>
-                  <Link href={prefix + "/me"}>我的档案</Link>
-                  <Link href={prefix + "/combat"}>演武动态</Link>
-                  {user.role === "admin" && <Link href={prefix + "/admin"}>后台管理</Link>}
+                  <Link prefetch={false} href={prefix + "/me"}>我的档案</Link>
+                  <Link prefetch={false} href={prefix + "/combat"}>演武动态</Link>
+                  {user.role === "admin" && <Link prefetch={false} href={prefix + "/admin"}>后台管理</Link>}
                   <button type="button" onClick={() => openDialog("password")}>修改密码</button>
                   {user.role !== "admin" && <button type="button" onClick={() => openDialog("delete")}>注销账户</button>}
                   <button type="button" onClick={() => { setMenuOpen(false); void logout(); }}>退出登录</button>

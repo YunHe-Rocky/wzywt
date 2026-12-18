@@ -98,10 +98,10 @@ export function HomePage() {
           <p className={styles.format}>王者荣耀<span aria-hidden="true" />5v5 好友赛</p>
           <h1 id="arena-title">内战组局<span aria-hidden="true">演武</span></h1>
           <div className={styles.actions}>
-            <Link href={prefix + "/tournaments#create-room"} className={styles.create}>
+            <Link prefetch={false} href={prefix + "/tournaments#create-room"} className={styles.create}>
               <ArenaIcon name="plus" />创建房间
             </Link>
-            <Link href={prefix + "/tournaments#lobby-tournaments"} className={styles.mine}>
+            <Link prefetch={false} href={prefix + "/tournaments#lobby-tournaments"} className={styles.mine}>
               <ArenaIcon name="users" />我的房间
             </Link>
           </div>
@@ -147,7 +147,7 @@ export function HomePage() {
                     换一间 <span>{featuredIndex + 1}/{rooms.length}</span>
                   </button>}
                 </div>
-              </> : <div className={styles.browseMessage}>暂无公开房间<Link href={prefix + "/tournaments"}>前往赛事大厅</Link></div>}
+              </> : <div className={styles.browseMessage}>暂无公开房间<Link prefetch={false} href={prefix + "/tournaments"}>前往赛事大厅</Link></div>}
           </div>
         </section>
       </div>

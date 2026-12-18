@@ -143,6 +143,24 @@ jobs:
         run: node tests/deployment/test-compose-model.mjs
       - name: Start the stack directly with native Compose and the shared environment file
         run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Verify runtime footprint and import existing files into persistent volumes
+        run: |
+          docker image inspect "wzywt:ci-$GITHUB_SHA" --format 'Image size in bytes {{.Size}}'
+          docker compose exec -T web sh -ec 'test ! -d node_modules/eslint && test ! -d node_modules/playwright && test ! -d .next/cache/webpack && test ! -d src/web'
+          src=$(mktemp -d)
+          mkdir -p "$src/media/post-videos/2026/12" "$src/avatars"
+          path=post-videos/2026/12/ab-cd.mp4
+          cp tools/promotional-video/yanwu-arena-promo-1080p.mp4 "$src/media/$path"
+          printf avatar > "$src/avatars/999_1.png"
+          node scripts/compose.mjs import-local --from "$src/media" --avatars "$src/avatars"
+          docker compose exec -T web test ! -f "/app/data/media/$path"
+          node scripts/compose.mjs import-local --from "$src/media" --avatars "$src/avatars" --apply
+          expected=$(sha256sum "$src/media/$path" | cut -d' ' -f1)
+          actual=$(docker compose exec -T web sha256sum "/app/data/media/$path" | cut -d' ' -f1)
+          test "$actual" = "$expected"
+          docker compose exec -T web test -s /app/data/media/avatars/999_1.png
+          node scripts/compose.mjs import-local --from "$src/media" --avatars "$src/avatars" --apply
+          node scripts/compose.mjs verify-media
       - name: Back up and verify the same stack through the optional Node manager
         run: node scripts/compose.mjs backup
       - name: Check the resumed release, desktop and mobile redirects, and LAN HTTP session cookie

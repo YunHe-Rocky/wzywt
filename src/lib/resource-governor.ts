@@ -1,3 +1,4 @@
+import { yunaxisBudget } from "./yunaxis-budget.mjs";
 import { randomUUID } from "node:crypto";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { AdaptiveResourcePolicy, AdmissionBucket, type ResourceDecision, type PressureLevel, type RequestLane } from "@/core/resource-policy";
@@ -160,7 +161,7 @@ export class ResourceGovernor {
       else process.kill(process.pid, "SIGTERM");
     }
     this.retireSubscriptions(this.isDraining() ? "recycling" : "pressure", this.subscriptionLimit());
-    if (this.decision.reclaimIdle && (previous !== this.decision.level
+    if ((this.decision.reclaimIdle || yunaxisBudget()?.reclaimIdle) && (previous !== this.decision.level
       || now - this.lastReclaimAt >= setting("RESOURCE_RECLAIM_SECONDS", 15, 5, 600) * 1_000)) void this.reclaimIdle();
     if (previous !== this.decision.level) runtimeLog("resource.pressure_changed", {
       from: previous, ...this.snapshot(), memory, capacity, budgetBytes: budget,
@@ -218,18 +219,27 @@ export class ResourceGovernor {
     this.refresh();
     if (this.isDraining()) return { allowed: false, retryAfterSeconds: 5, level: "draining" };
     const subscription = lane === "subscription";
-    const rate = subscription ? Math.max(0.1, setting("RESOURCE_SUBSCRIPTION_CONCURRENCY", 8, 1, 100) / 10 * this.decision.externalScale)
-      : Math.max(1, this.rps * this.decision.externalScale);
+    const scale = subscription ? this.decision.externalScale : this.foregroundScale();
+    const rate = subscription ? Math.max(0.1, setting("RESOURCE_SUBSCRIPTION_CONCURRENCY", 8, 1, 100) / 10 * scale)
+      : Math.max(1, this.rps * scale);
     const bucket = subscription ? this.subscriptionBucket : this.bucket;
     const allowed = (!subscription || this.subscriptionLimit() > 0)
-      && bucket.take(Date.now(), rate, Math.max(cost, (subscription ? 8 : this.burst) * this.decision.externalScale), cost);
+      && bucket.take(Date.now(), rate, Math.max(cost, (subscription ? 8 : this.burst) * scale), cost);
     if (!allowed) this.rejected++;
     return { allowed, retryAfterSeconds: Math.max(1, Math.ceil(cost / rate)), level: this.decision.level };
   }
 
+  private foregroundScale(): number {
+    return Math.min(this.decision.externalScale, yunaxisBudget()?.foregroundScale ?? 1);
+  }
+  private backgroundConcurrency(): number {
+    return Math.min(this.decision.internalConcurrency, yunaxisBudget()?.backgroundConcurrency ?? Infinity);
+  }
+
   snapshot() {
     const { level: pressure, ...decision } = this.decision;
-    return { ...decision, pressure, activeJobs: this.active, queuedJobs: this.queued.size,
+    return { ...decision, pressure, yunaxis: yunaxisBudget(), effectiveScale: this.foregroundScale(),
+      effectiveBackgroundConcurrency: this.backgroundConcurrency(), activeJobs: this.active, queuedJobs: this.queued.size,
       activeRequests: this.externalActive,
       ordinaryRequests: this.externalActive - this.subscriptionActive,
       subscriptionRequests: this.subscriptionActive,
@@ -249,7 +259,7 @@ export class ResourceGovernor {
   acquireRequest(cost = 1, lane: RequestLane = "ordinary"): (() => void) | null {
     this.start("web"); this.refresh();
     const subscription = lane === "subscription";
-    const maximum = Math.max(1, Math.floor(setting("RESOURCE_EXTERNAL_CONCURRENCY", 32, 1, 2_048) * this.decision.externalScale));
+    const maximum = Math.max(1, Math.floor(setting("RESOURCE_EXTERNAL_CONCURRENCY", 32, 1, 2_048) * this.foregroundScale()));
     if (this.enabled && (this.isDraining() || (subscription ? this.subscriptionActive >= this.subscriptionLimit()
       : this.externalWeight + cost > maximum))) { this.rejected++; return null; }
     this.externalActive++;
@@ -294,7 +304,7 @@ export class ResourceGovernor {
     this.reclaimInFlight = operation;
     try { await operation; } finally { if (this.reclaimInFlight === operation) this.reclaimInFlight = null; }
   }
-  concurrency(): number { this.refresh(); return Math.max(1, this.decision.internalConcurrency); }
+  concurrency(): number { this.refresh(); return Math.max(1, this.backgroundConcurrency()); }
 
   async checkpoint(phase?: string): Promise<void> {
     if (!this.enabled) return;
@@ -310,13 +320,14 @@ export class ResourceGovernor {
     let paused = false;
     do {
       aborted(signal); assertResourceWorkAllowed(); this.refresh();
-      if (this.decision.internalConcurrency > 0) break;
+      if (this.backgroundConcurrency() > 0) break;
       if (!paused) { runtimeLog("task.paused", { taskId: context?.id, task: context?.name, phase, ...this.snapshot() }, "warn"); paused = true; }
       if (Date.now() - since > maxWait) throw new Error("RESOURCE_PRESSURE_TIMEOUT");
       await delay(1_000, signal);
     } while (true);
     if (paused) runtimeLog("task.resumed", { taskId: context?.id, phase, waitedMs: Date.now() - since });
-    if (this.decision.internalDelayMs) await delay(this.decision.internalDelayMs, signal);
+    const delayMs = Math.max(this.decision.internalDelayMs, yunaxisBudget()?.backgroundDelayMs ?? 0);
+    if (delayMs) await delay(delayMs, signal);
   }
 
   run<T>(name: string, operation: () => Promise<T>): Promise<T> {

@@ -1,3 +1,4 @@
+import { importCommand } from "./compose/import-local.mjs";
 import { spawnSync } from "node:child_process";
 import { assertDockerConfigPath, composeConfigReadEnvironment, createComposeEnvironment, emptyComposeEnvFile, loadDockerConfig, migrateDockerConfig, parseComposeEnvironment, withComposeInput } from "./compose/compose-config.mjs";
 import { fileDigest, cleanupTarget } from "./compose/compose-clean-test-data.mjs";
@@ -19,11 +20,13 @@ import { capacityPlan, assertLiveLimits } from "./compose/compose-capacity.mjs";
 import { composeRuntime, serializeRuntime, parseComposeModel } from "./compose/compose-runtime.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const actions = new Set(["init", "migrate-config", "check", "up", "update", "status", "logs", "down", "backup", "sync-heroes", "clean-test-data"]);
+const actions = new Set(["init", "migrate-config", "import-local", "verify-media", "check", "up", "update", "status", "logs", "down", "backup", "sync-heroes", "clean-test-data"]);
 const services = new Set(["mysql", "mysql-client", "redis", "web", "cron", "ocr", "migrate", "storage-init"]);
 const help = `Usage: node scripts/compose.mjs <command> [options]
 
   init          Generate .env with random credentials; never overwrite it.
+  import-local  Preview --from MEDIA_DIR [--avatars DIR] [--heroes DIR]. --apply backs up before copying.
+  verify-media  Check database references and SHA-256 against the mounted objects.
   migrate-config  Convert a legacy .env.docker with --from PATH, preserving credentials and the original file.
   check         Validate Docker, Compose, credentials and service configuration.
   up / update   Build, pause writers, back up SQL/media/crawler files, migrate and start.
@@ -50,9 +53,14 @@ export function parseArguments(args) {
   if (!actions.has(options.action)) throw new Error(`Unknown command: ${options.action}`);
   for (let index = 1; index < args.length; index += 1) {
     const arg = args[index];
-    if (["--apply", "--dry-run"].includes(arg) && options.action === "clean-test-data") {
+    if (["--apply", "--dry-run"].includes(arg) && ["clean-test-data", "import-local"].includes(options.action)) {
       if (options.cleanupMode) throw new Error("Choose one cleanup mode: --dry-run or --apply");
       options.cleanupMode = arg;
+    }
+    else if (options.action === "import-local" && ["--from", "--avatars", "--heroes"].includes(arg)) {
+      const value = args[++index], key = arg.slice(2);
+      if (!value || value.startsWith("--") || options[key]) throw new Error(arg + " requires one source directory");
+      options[key] = value;
     }
     else if (arg === "--ocr") options.ocr = true;
     else if (arg === "--env-file" || arg === "--backup-dir" || (arg === "--from" && options.action === "migrate-config")) {
@@ -62,6 +70,7 @@ export function parseArguments(args) {
     } else if (options.action === "logs" && services.has(arg) && !options.service) options.service = arg;
     else throw new Error(`Unknown argument: ${arg}`);
   }
+  if (options.action === "import-local" && !options.from) throw new Error("import-local requires --from MEDIA_DIR");
   if (options.action === "migrate-config" && !options.from) throw new Error("migrate-config requires --from PATH to the existing .env.docker");
   return options;
 }
@@ -214,6 +223,9 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
     const runtimeInput = runtimeModel ? serializeRuntime(runtimeModel) : undefined;
     const composeArgs = ["compose", "--project-directory", root, "--env-file", emptyComposeEnvFile, "-f", resolve(root, "compose.yaml")];
     if (storage.mode === "rclone") composeArgs.push("-f", resolve(root, "compose.oss.yaml"));
+    if (config.COMPOSE_FILE?.split(/[:;]/).includes("docker/compose.yunaxis.yaml")) {
+      composeArgs.push("-f", resolve(root, "docker/compose.yunaxis.yaml"));
+    }
     if (runtimeInput !== undefined) composeArgs.push("-f", "-");
     // Maintenance commands also see/stop optional containers started earlier.
     if (selected.mysql === "container" || maintenance) composeArgs.push("--profile", "mysql-container");
@@ -268,6 +280,19 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
         compose(["run", "--rm", "--no-deps", "cron", "sync-heroes"]);
         return;
       }
+      if (options.action === "verify-media") {
+        compose(["run", "--rm", "--no-deps", "-T", "--entrypoint", "node", "cron", "docker/verify-media.mjs"]);
+        return;
+      }
+      let importing;
+      if (options.action === "import-local") {
+        if (storage.mode !== "volume") throw new Error("import-local requires Docker volumes, not OSS");
+        const endpoint = environment.DOCKER_HOST || docker(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { capture: true }).trim();
+        if (!/^(unix|npipe):\/\//.test(endpoint)) throw new Error("Local import requires a local Docker Engine or Desktop");
+        importing = importCommand(options, root);
+        compose([...importing, "--dry-run"]);
+        if (options.cleanupMode !== "--apply") return;
+      }
       const deploying = options.action === "up" || options.action === "update";
       if (deploying) {
         compose(["build", "web", "cron", "migrate", "storage-init", ...(withOcr ? ["ocr"] : [])]);
@@ -311,6 +336,7 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
       const writers = writerServices.filter((service) => containers.some(({ Service, State }) => Service === service && ["running", "restarting"].includes(State)));
       let stopped = false;
       let migrationStarted = false;
+      let importContainer;
       let cleanupStarted = false;
       let cleanupState;
       let backupDir;
@@ -351,6 +377,15 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
         }, null, 2), { flag: "wx", mode: 0o600 });
         log(`[compose] Backup completed: ${backupDir}`);
         if (storage.mode === "rclone") log("[compose] Backup is written to the mounted filesystem; verify rclone upload completion separately.");
+        if (importing) {
+          importContainer = model.name + "-import-" + randomUUID().slice(0, 8);
+          compose(["run", "--name", importContainer, ...importing.slice(2), "--apply"]);
+          const completed = importContainer;
+          importContainer = undefined;
+          try { docker(["rm", completed], { capture: true }); }
+          catch { log("[compose] Completed import container retained: " + completed); }
+          log("[compose] File import verified. Source retained. Run verify-media against the matching migrated database.");
+        }
         if (cleaning) {
           writeFileSync(resolve(backupDir, "cleanup-meta.json"), JSON.stringify({
             version: 1, target: cleanupTarget(model.services.web.environment), sqlSha256: fileDigest(resolve(backupDir, "database.sql")),
@@ -385,6 +420,10 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
           log("[compose] Deployment completed; health and desktop/mobile entry checks passed.");
         }
       } catch (error) {
+        if (importContainer) {
+          throw new Error(error.message + "\nImport interrupted. Writers remain stopped. Check docker inspect " + importContainer
+            + " before retrying. Source retained. Backup: " + backupDir);
+        }
         if (cleanupStarted) {
           cleanupState.status = "failed-or-disconnected";
           try { writeFileSync(resolve(backupDir, "cleanup-state.json"), JSON.stringify(cleanupState, null, 2), { mode: 0o600 }); } catch { /* Preserve original error and printed identity. */ }
@@ -400,7 +439,7 @@ export function createManager({ root = repoRoot, run = runDocker, log = console.
       } finally {
         // Compose 2.20 supports wait on up, but older start has no wait flags.
         // Never recreate old containers against the newly built image on recovery.
-        if (stopped && !migrationStarted && !cleanupStarted && writers.length) compose(["up", "-d", "--no-deps", "--no-recreate", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180", ...writers]);
+        if (stopped && !migrationStarted && !importContainer && !cleanupStarted && writers.length) compose(["up", "-d", "--no-deps", "--no-recreate", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180", ...writers]);
       }
     } finally {
       if (locked) rmdirSync(lockDir);

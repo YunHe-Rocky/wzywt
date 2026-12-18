@@ -42,12 +42,12 @@ export function ThemeLayout({ children }: { children: React.ReactNode }) {
         <footer className="edition-footer arena-footer">
           <nav className="edition-footer-links" aria-label="页脚导航">
             <div className="edition-footer-head">
-              <Link className="edition-signature" href={prefix || "/"}>王者演武堂</Link>
-              <Link className="edition-footer-lobby" href={prefix + "/tournaments"}>赛事大厅<span><ArenaIcon name="arrow" /></span></Link>
+              <Link prefetch={false} className="edition-signature" href={prefix || "/"}>王者演武堂</Link>
+              <Link prefetch={false} className="edition-footer-lobby" href={prefix + "/tournaments"}>赛事大厅<span><ArenaIcon name="arrow" /></span></Link>
             </div>
             <div className="edition-footer-base">
               <div className="edition-footer-tools">
-                <Link href={prefix + "/changelog"}>更新日志</Link>
+                <Link prefetch={false} href={prefix + "/changelog"}>更新日志</Link>
                 <button type="button" onClick={replayArenaIntro}>重播开场</button>
               </div>
               <button type="button" className="edition-footer-top" onClick={returnToTop}>回到顶部<ArenaIcon name="arrow" /></button>

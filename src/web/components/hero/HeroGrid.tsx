@@ -175,7 +175,7 @@ export function HeroGrid() {
             const secondary = !alternate && hero.secondaryRoleTypes?.includes(roleFilter) ? ROLE_BADGES[roleFilter]?.label : undefined;
             const profession = current.heroType ? CLASS_BADGES[current.heroType]?.label : undefined;
             return <article key={hero.id} className="atlas-hero-entry">
-              <Link href={`${prefix}/heroes/${hero.id}`} aria-label={`查看${hero.name}详情`}>
+              <Link prefetch={false} href={`${prefix}/heroes/${hero.id}`} aria-label={`查看${hero.name}详情`}>
                 <HeroImage hero={current as Hero} />
                 <div className="atlas-caption">
                   <div><h2>{current.name}</h2>{current.title && <p>{current.title}</p>}</div>

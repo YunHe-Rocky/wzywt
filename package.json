@@ -33,7 +33,7 @@
     "test:combat-video": "tsx tests/unit/test-combat-video.ts",
     "test:e2e:combat-admin": "node tests/e2e/combat-admin-regression.mjs",
     "test:resources": "tsx tests/unit/test-resource-scheduler.ts",
-    "test:governor": "npm run build:workers && node --import tsx --test tests/unit/test-resource-governor.mjs tests/unit/test-resource-reclamation.mjs",
+    "test:governor": "npm run build:workers && node --import tsx --test tests/unit/test-resource-governor.mjs tests/unit/test-resource-reclamation.mjs tests/unit/test-yunaxis.mjs",
     "test:governor:http": "node tests/integration/test-resource-http.mjs",
     "test:task-fence": "tsx tests/unit/test-task-write-fence.ts",
     "test:api-use-cases": "tsx tests/unit/test-api-use-cases.ts",
@@ -67,9 +67,11 @@
     "docker:status": "node scripts/compose.mjs status",
     "docker:logs": "node scripts/compose.mjs logs",
     "docker:down": "node scripts/compose.mjs down",
+    "docker:import": "node scripts/compose.mjs import-local",
+    "docker:verify-media": "node scripts/compose.mjs verify-media",
     "docker:backup": "node scripts/compose.mjs backup",
     "docker:sync-heroes": "node scripts/compose.mjs sync-heroes",
-    "test:compose": "node --test tests/deployment/test-compose.mjs tests/deployment/test-compose-storage.mjs tests/deployment/test-compose-runtime.mjs tests/deployment/runtime-env.test.mjs",
+    "test:compose": "node --test tests/deployment/test-compose.mjs tests/deployment/test-compose-storage.mjs tests/deployment/test-compose-runtime.mjs tests/deployment/runtime-env.test.mjs tests/deployment/test-local-import.mjs",
     "test:compose:model": "node tests/deployment/test-compose-model.mjs",
     "test:hero-assets": "node --test tests/unit/test-hero-assets.mjs",
     "test:docs": "node --test tests/deployment/test-deployment-docs.mjs",
@@ -99,8 +101,10 @@
     "next": "^15.5.25",
     "node-cron": "^4.5.0",
     "pinyin": "^4.0.0",
+    "prisma": "^5.22.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "tsx": "^4.22.4"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
@@ -116,9 +120,7 @@
     "eslint-config-next": "^15.5.25",
     "playwright": "^1.61.1",
     "postcss": "8.5.23",
-    "prisma": "^5.22.0",
     "tailwindcss": "^3.4.18",
-    "tsx": "^4.22.4",
     "typescript": "^5.9.3"
   },
   "overrides": {

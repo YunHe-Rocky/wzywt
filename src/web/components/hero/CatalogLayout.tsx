@@ -13,8 +13,8 @@ export function CatalogHeading({ section, matches }: { section: "heroes" | "equi
       <p role="status">{matches !== undefined && <><strong>{matches}</strong> {isHeroes ? "位英雄" : "件装备"}</>}</p>
     </div>
     <nav aria-label="图鉴目录">
-      <Link aria-current={isHeroes ? "page" : undefined} href={prefix + "/heroes"}><ArenaIcon name="crest" />英雄</Link>
-      <Link aria-current={!isHeroes ? "page" : undefined} href={prefix + "/equipment"}><ArenaIcon name="swords" />装备</Link>
+      <Link prefetch={false} aria-current={isHeroes ? "page" : undefined} href={prefix + "/heroes"}><ArenaIcon name="crest" />英雄</Link>
+      <Link prefetch={false} aria-current={!isHeroes ? "page" : undefined} href={prefix + "/equipment"}><ArenaIcon name="swords" />装备</Link>
     </nav>
   </header>;
 }

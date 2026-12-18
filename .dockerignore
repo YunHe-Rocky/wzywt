@@ -23,6 +23,9 @@ data/bak
 data/mysql-bak
 data/docker-backups
 data/media
+data/avatars
+**/*.token
+**/*.p12
 data/**/*.sql
 data/**/*.dump
 *.sql.gz
@@ -34,6 +37,8 @@ public/heroes/images
 public/heroes/skins
 
 tools
+docs
+services
 tests
 .planning
 

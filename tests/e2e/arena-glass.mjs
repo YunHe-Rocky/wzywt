@@ -41,7 +41,7 @@ try {
   await masthead.click();
   await page.waitForURL(url => url.pathname === "/");
   assert.equal(await page.locator("dialog:modal").count(), 0);
-  await page.goto(base + "/heroes");
+  assert.equal((await page.goto(base + "/heroes"))?.status(), 200, "Hero catalog must load after fast navigation");
   await masthead.waitFor();
   assert.equal(await page.locator(".squad-surface").count(), 0);
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).getPropertyValue("--squad-accent").trim()), "");

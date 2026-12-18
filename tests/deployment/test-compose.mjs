@@ -221,6 +221,32 @@ test("the documented smaller fresh-deployment profile fits 4 GiB without removin
   assert.ok(!commands(f.calls).some(command => /^(build|up|stop|run) /.test(command)));
 });
 
+test("import preview uses read-only mounts, apply backs up and resumes only original writers", async () => {
+  const f = fixture({ running: "mysql\nredis\nweb\n" });
+  mkdirSync(join(f.root, "legacy"));
+  await f.manage("import-local", "--from", "legacy");
+  const preview = commands(f.calls);
+  assert.ok(preview.some(command => command.includes(":/import/media:ro") && command.endsWith("--dry-run")));
+  assert.ok(!preview.some(command => command.startsWith("stop ")));
+  f.calls.length = 0;
+  await f.manage("import-local", "--from", "legacy", "--apply");
+  const actions = commands(f.calls);
+  const stop = actions.indexOf("stop web");
+  const backup = actions.findIndex(command => command.includes("hero") && command.includes("tar"));
+  const apply = actions.findIndex(command => command.endsWith("import-local.mjs --apply"));
+  assert.ok(stop > 0 && stop < backup && backup < apply);
+  assert.ok(actions.indexOf(resumeCommand + " web") > apply);
+  assert.ok(!actions.includes("run --rm --no-deps migrate"));
+});
+
+test("interrupted import retains backup and does not restart writers", async () => {
+  const f = fixture({ failure: cmd => cmd.includes("--apply") });
+  mkdirSync(join(f.root, "legacy"));
+  await assert.rejects(f.manage("import-local", "--from", "legacy", "--apply"), /Writers remain stopped/);
+  assert.equal(JSON.parse(readFileSync(manifest(f.root), "utf8")).complete, true);
+  assert.ok(!commands(f.calls).some(command => command.startsWith("up ")));
+});
+
 test("update gates migration on completed SQL and media backups, then waits for app health", async () => {
   const f = fixture();
   await f.manage("update");

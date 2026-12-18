@@ -211,7 +211,7 @@ export function TournamentLobbyRooms({ initial, prefix, userId, previewCode, pen
                 <span className="lobby-room-date"><ArenaIcon name="clock" width="14" height="14" /><time dateTime={room.deadline}>{deadlineFormat.format(new Date(room.deadline))}</time> 截止</span>
               {canJoin && previewCode
                 ? <button type="button" className="btn-primary lobby-room-action" disabled={busy} onClick={() => previewCode(room.code)}>{pendingCode === room.code ? "正在查询…" : "加入房间"}</button>
-                : <Link className="btn-ghost lobby-room-action" href={userId ? `${prefix}/tournaments/${room.id}` : protectedPageLoginRedirect(`${prefix}/tournaments/${room.id}`)}>{!userId && canJoin ? "登录报名" : isPublic ? "查看房间" : "进入房间"}</Link>}
+                : <Link prefetch={false} className="btn-ghost lobby-room-action" href={userId ? `${prefix}/tournaments/${room.id}` : protectedPageLoginRedirect(`${prefix}/tournaments/${room.id}`)}>{!userId && canJoin ? "登录报名" : isPublic ? "查看房间" : "进入房间"}</Link>}
               </div>
             </li>;
           })}

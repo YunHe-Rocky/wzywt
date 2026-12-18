@@ -121,12 +121,12 @@ export function CombatWall() {
           {post.status === "hidden" && <span className="feature-status">已隐藏</span>}
           <time dateTime={post.createdAt}>{publishedAt.format(new Date(post.createdAt))}</time>
         </header>
-        <h3><Link href={`${prefix}/combat/${post.id}`}><span>{post.title}</span></Link></h3>
+        <h3><Link prefetch={false} href={`${prefix}/combat/${post.id}`}><span>{post.title}</span></Link></h3>
         <p>{post.content}</p>
         <footer>
           <span data-liked={post.likedByMe}>{post.likedByMe ? "已赞" : "赞"} {post._count.likes}</span>
           <span>评论 {post._count.comments}</span>
-          <Link className="press-link" href={`${prefix}/combat/${post.id}`} aria-label={`查看复盘：${post.title}`}>
+          <Link prefetch={false} className="press-link" href={`${prefix}/combat/${post.id}`} aria-label={`查看复盘：${post.title}`}>
             <ArenaIcon name="film" width="17" height="17" />查看复盘
           </Link>
         </footer>

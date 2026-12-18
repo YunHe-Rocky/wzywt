@@ -6,7 +6,8 @@ import { resolveServices } from "./compose-services.mjs";
 import { resolveStorage } from "./compose-storage.mjs";
 
 export const emptyComposeEnvFile = devNull;
-const interpolationKeys = ["COMPOSE_PROJECT_NAME", "APP_RELEASE_ID", "NODE_IMAGE", "MYSQL_IMAGE", "REDIS_IMAGE", "BIND_ADDRESS", "PORT", "OSS_DATA_PATH"];
+const interpolationKeys = ["COMPOSE_PROJECT_NAME", "APP_RELEASE_ID", "NODE_IMAGE", "MYSQL_IMAGE", "REDIS_IMAGE", "BIND_ADDRESS", "PORT", "OSS_DATA_PATH",
+  "WZYWT_YUNAXIS_RUN_DIR", "WZYWT_YUNAXIS_TOKEN_FILE", "WZYWT_YUNAXIS_SDK_DIR", "WZYWT_YUNAXIS_PROJECT"];
 const deploymentKey = /^(?:COMPOSE_|WZYWT_|MYSQL_|REDIS_|OCR_|MATCH_OCR_|SESSION_|MEDIA_|STORAGE_|OSS_|RESOURCE_|SPLIT_WORKER_|COMBAT_VIDEO_|WEB_|CRON_|MIGRATE_|DEPLOY_|APP_|HEALTH_|SEED_)/i;
 const deploymentNames = new Set(["DATABASE_URL", "PUBLIC_ORIGIN", "TRUSTED_PROXY_CIDRS", "BIND_ADDRESS", "PORT", "HOST", "NODE_ENV", "NODE_IMAGE", "MEDIA_STORAGE_DIR", "AVATAR_DIR", "TZ"]);
 
