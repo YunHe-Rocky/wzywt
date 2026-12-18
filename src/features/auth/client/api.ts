@@ -49,6 +49,12 @@ export function resetPassword(
   return jsonRequest("/api/auth/reset-password", "POST", body);
 }
 
+export function updateSecurityQuestion(
+  body: { currentPassword: string; securityQuestion: string; customQuestion?: string; securityAnswer: string },
+): Promise<ApiResult<ErrorResponse>> {
+  return jsonRequest("/api/auth/security-question", "POST", body);
+}
+
 export function changePassword(
   body: Record<string, unknown>,
 ): Promise<ApiResult<ErrorResponse>> {

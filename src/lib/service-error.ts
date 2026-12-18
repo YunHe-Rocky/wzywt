@@ -1,4 +1,6 @@
 export type ServiceErrorCode =
+  | "INVALID_CREDENTIALS"
+  | "ACCOUNT_PROOF_DENIED"
   | "VALIDATION_ERROR"
   | "NOT_FOUND"
   | "CONFLICT"
@@ -11,6 +13,8 @@ export type ServiceErrorCode =
   | "SERVICE_UNAVAILABLE";
 
 const STATUS_BY_CODE: Record<ServiceErrorCode, number> = {
+  INVALID_CREDENTIALS: 401,
+  ACCOUNT_PROOF_DENIED: 403,
   VALIDATION_ERROR: 400,
   NOT_FOUND: 404,
   CONFLICT: 409,

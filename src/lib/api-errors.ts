@@ -43,6 +43,15 @@ function logFailure(error: unknown, status: number, code: string, requestId: str
   runtimeLog("api.failure", { ...entry, error }, status >= 500 ? "error" : "warn");
 }
 
+/** Use the same sanitized error contract for read and mutation routes. */
+export async function respondJson(request: Request, useCase: string, operation: () => Promise<unknown>) {
+  try {
+    return NextResponse.json(await operation());
+  } catch (error) {
+    return apiErrorResponse(error, { request, useCase });
+  }
+}
+
 export function apiErrorResponse(error: unknown, context: ApiErrorContext = {}): NextResponse {
   const requestId = requestIdFor(context.request);
   let status: number;

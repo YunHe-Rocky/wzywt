@@ -68,20 +68,54 @@ async function consumeLimit(scope: string, key: string, maxAttempts: number): Pr
   if (retryAfterSeconds > 0) throw new RateLimitError(retryAfterSeconds);
 }
 
+async function recordSuccess(scope: string, key: string, ipScope: string, ip: string) {
+  // A successful login must not erase attempts against other users on a shared IP.
+  await prisma.$transaction([
+    prisma.authRateLimit.deleteMany({ where: { scope, keyHash: hash(scope + ":" + key) } }),
+    prisma.authRateLimit.updateMany({
+      where: { scope: ipScope, keyHash: hash(ipScope + ":" + ip), attempts: { gt: 0 }, blockedUntil: null },
+      data: { attempts: { decrement: 1 } },
+    }),
+  ]);
+}
+
+export async function pruneExpiredAuthRecords(now = new Date()) {
+  // Recheck expiry on delete so a newly opened window is never removed.
+  const expired = {
+    windowStart: { lt: new Date(now.getTime() - WINDOW_MS) },
+    OR: [{ blockedUntil: null }, { blockedUntil: { lte: now } }],
+  };
+  const limits = await prisma.authRateLimit.findMany({ where: expired, select: { id: true }, take: 500 });
+  if (limits.length) await prisma.authRateLimit.deleteMany({
+    where: { ...expired, id: { in: limits.map(row => row.id) } },
+  });
+  const tokens = await prisma.passwordResetToken.findMany({
+    where: { expiresAt: { lte: now } }, select: { id: true }, take: 500,
+  });
+  if (tokens.length) await prisma.passwordResetToken.deleteMany({
+    where: { expiresAt: { lte: now }, id: { in: tokens.map(row => row.id) } },
+  });
+}
+
+export async function consumeAccountProofLimit(userId: number): Promise<void> {
+  await consumeLimit("account_proof", String(userId), 5);
+}
+
+export async function clearAccountProofLimit(userId: number): Promise<void> {
+  await prisma.authRateLimit.deleteMany({ where: { scope: "account_proof", keyHash: hash("account_proof:" + userId) } });
+}
+
 export async function consumeQuestionLimit(ip: string): Promise<void> {
   await consumeLimit("question_ip", ip, 20);
 }
 
 export async function consumeLoginLimits(username: string, ip: string): Promise<void> {
-  await consumeLimit("login_account", username.trim().toLowerCase(), 8);
   await consumeLimit("login_ip", ip, 30);
+  await consumeLimit("login_account", username.trim().toLowerCase(), 8);
 }
 
 export async function clearLoginLimits(username: string, ip: string): Promise<void> {
-  const keys = [["login_account", username.trim().toLowerCase()], ["login_ip", ip]] as const;
-  await prisma.authRateLimit.deleteMany({
-    where: { OR: keys.map(([scope, value]) => ({ scope, keyHash: hash(`${scope}:${value}`) })) },
-  });
+  await recordSuccess("login_account", username.trim().toLowerCase(), "login_ip", ip);
 }
 
 export async function consumeRegistrationLimits(ip: string): Promise<void> {
@@ -90,45 +124,36 @@ export async function consumeRegistrationLimits(ip: string): Promise<void> {
 }
 
 export async function consumePasswordResetCompletionLimits(tokenHash: string, ip: string): Promise<void> {
-  await consumeLimit("reset_complete_token", tokenHash, 5);
   await consumeLimit("reset_complete_ip", ip, 20);
+  await consumeLimit("reset_complete_token", tokenHash, 5);
 }
 
 export async function clearPasswordResetCompletionLimits(tokenHash: string, ip: string): Promise<void> {
-  const keys = [["reset_complete_token", tokenHash], ["reset_complete_ip", ip]] as const;
-  await prisma.authRateLimit.deleteMany({
-    where: { OR: keys.map(([scope, value]) => ({ scope, keyHash: hash(`${scope}:${value}`) })) },
-  });
+  await recordSuccess("reset_complete_token", tokenHash, "reset_complete_ip", ip);
 }
 
 export async function consumePasswordResetLimits(username: string, ip: string): Promise<void> {
-  await consumeLimit("password_reset_account", username.trim().toLowerCase(), 5);
   await consumeLimit("password_reset_ip", ip, 10);
+  await consumeLimit("password_reset_account", username.trim().toLowerCase(), 5);
 }
 
 export async function clearPasswordResetLimits(username: string, ip: string): Promise<void> {
-  const keys = [
-    ["password_reset_account", username.trim().toLowerCase()],
-    ["password_reset_ip", ip],
-  ] as const;
-  await prisma.authRateLimit.deleteMany({
-    where: {
-      OR: keys.map(([scope, value]) => ({ scope, keyHash: hash(`${scope}:${value}`) })),
-    },
-  });
+  await recordSuccess("password_reset_account", username.trim().toLowerCase(), "password_reset_ip", ip);
 }
 
-export async function createPasswordResetToken(userId: number): Promise<string> {
+export async function createPasswordResetToken(userId: number, sessionVersion: number): Promise<string> {
   const token = randomBytes(32).toString("base64url");
   const now = new Date();
-  await prisma.$transaction([
-    prisma.passwordResetToken.deleteMany({
-      where: { OR: [{ userId }, { expiresAt: { lte: now } }] },
-    }),
-    prisma.passwordResetToken.create({
+  await prisma.$transaction(async tx => {
+    const owner = await tx.user.findUnique({
+      where: { id: userId, sessionVersion, banned: false, isTemporary: false, deletedAt: null }, select: { id: true },
+    });
+    if (!owner) throw new ServiceError("INVALID_CREDENTIALS", "账号或安全答案错误");
+    await tx.passwordResetToken.deleteMany({ where: { userId } });
+    await tx.passwordResetToken.create({
       data: { userId, tokenHash: hash(token), expiresAt: new Date(now.getTime() + TOKEN_TTL_MS) },
-    }),
-  ]);
+    });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   return token;
 }
 

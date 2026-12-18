@@ -1,4 +1,5 @@
 import "@/features/cron/load-env";
+import { pruneExpiredAuthRecords } from "@/lib/auth-rate-limit";
 import { startYunaxis } from "@/lib/yunaxis-client.mjs";
 import cron, { type ScheduledTask } from "node-cron";
 import { syncHeroes } from "@/features/heroes/server/sync";
@@ -173,6 +174,9 @@ function registerCronTasks(disconnect: () => void): CronWorker {
     cron.schedule("*/10 * * * * *", () => schedule("match-ocr", runMatchOcr)),
     cron.schedule("*/30 * * * * *", () => schedule("heartbeat", recordCronHeartbeat)),
     cron.schedule("*/5 * * * *", () => schedule("media-cleanup", runMediaCleanup)),
+    cron.schedule("4,19,34,49 * * * *", () => schedule("auth-cleanup", async () => {
+      await runExclusiveTask("auth-cleanup", 60_000, () => pruneExpiredAuthRecords());
+    })),
   ];
 
   void track("heartbeat:initial", recordCronHeartbeat);

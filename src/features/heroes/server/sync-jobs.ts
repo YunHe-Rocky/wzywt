@@ -16,6 +16,11 @@ export interface HeroSyncJobProgress extends SyncProgress {
   updatedAt: string;
 }
 
+export async function getHeroSyncProgress() {
+  const row = await prisma.kvCache.findUnique({ where: { key: HERO_SYNC_PROGRESS_KEY }, select: { value: true } });
+  return row ? parseHeroSyncProgress(row.value) : null;
+}
+
 export function parseHeroSyncProgress(value: string): HeroSyncJobProgress | null {
   try {
     const parsed = JSON.parse(value) as Partial<HeroSyncJobProgress>;

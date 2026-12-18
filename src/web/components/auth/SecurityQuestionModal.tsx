@@ -43,7 +43,7 @@ export function SecurityQuestionModal({
   useEffect(() => {
     if (!open) return;
     // Focus first input on open
-    setTimeout(() => {
+    const focusTimer = window.setTimeout(() => {
       if (step === 1) answerRef.current?.focus();
       else newPwRef.current?.focus();
     }, 100);
@@ -68,7 +68,7 @@ export function SecurityQuestionModal({
       }
     };
     document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    return () => { window.clearTimeout(focusTimer); document.removeEventListener("keydown", handleKeyDown); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, step]);
 
@@ -100,7 +100,7 @@ export function SecurityQuestionModal({
       setStep(1); setAnswer(""); setNewPassword(""); setConfirmPassword(""); setError("");
       onCloseRef.current();
     } catch {
-      setError("密码修改请求未完成，请检查网络后重试。原密码保持不变。");
+      setError("未收到修改结果，请检查网络并确认密码状态。");
     } finally {
       setLoading(false);
     }
@@ -121,7 +121,7 @@ export function SecurityQuestionModal({
           {step === 1 ? <>
             <dl className="account-question"><dt>安全问题</dt><dd>{question}</dd></dl>
             <label htmlFor="security-answer" className="account-label">安全答案</label>
-            <input ref={answerRef} id="security-answer" name="security-answer" className="account-input" autoComplete="off"
+            <input ref={answerRef} id="security-answer" name="security-answer" type="password" className="account-input" autoComplete="off"
               placeholder="请输入你的答案" value={answer} onChange={event => setAnswer(event.target.value)} />
           </> : <>
             <label htmlFor="new-password" className="account-label">新密码</label>
