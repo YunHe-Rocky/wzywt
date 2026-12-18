@@ -149,6 +149,7 @@ jobs:
           docker image inspect "wzywt:ci-$GITHUB_SHA" --format 'Image size in bytes {{.Size}}'
           docker compose exec -T web sh -ec 'test ! -d node_modules/eslint && test ! -d node_modules/playwright && test ! -d .next/cache/webpack && test ! -d src/web'
           src=$(mktemp -d)
+          echo "CI_LEGACY_MEDIA=$src" >> "$GITHUB_ENV"
           mkdir -p "$src/media/post-videos/2026/12" "$src/avatars"
           path=post-videos/2026/12/ab-cd.mp4
           cp tools/promotional-video/yanwu-arena-promo-1080p.mp4 "$src/media/$path"
@@ -221,6 +222,35 @@ jobs:
           test -n "$cron_id"
           docker exec "$cron_id" node -e "require('node:fs').writeFileSync('/app/public/heroes/images/2147483646.jpg',Buffer.from([255,216,255,217]))"
           node --input-type=module -e "import assert from 'node:assert/strict';for(const ua of ['Mozilla/5.0 Windows','Mozilla/5.0 iPhone Mobile']){const r=await fetch(process.env.CI_LAN_ORIGIN+'/heroes/images/2147483646.jpg',{redirect:'manual',headers:{'User-Agent':ua}});assert.equal(r.status,200);assert.equal((await r.arrayBuffer()).byteLength,4)}"
+      - name: Restore the frozen database and files into a fresh Docker project before serving traffic
+        run: |
+          set -euo pipefail
+          umask 077
+          src="$CI_LEGACY_MEDIA"
+          docker compose stop web cron
+          docker compose --profile tools run --rm --no-deps -T mysql-client \
+            'exec mysqldump --protocol=TCP --single-transaction --quick --skip-lock-tables --no-tablespaces --set-gtid-purged=OFF --skip-add-drop-table --comments --dump-date -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" "$MYSQL_DATABASE"' > "$src/native.sql"
+          sed -e 's/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=wzywt-restore/' \
+              -e 's|^COMPOSE_BACKUP_DIR=.*|COMPOSE_BACKUP_DIR=data/docker-backups/restore|' .env > .env.restore.local
+          target=(docker compose --env-file .env.restore.local)
+          test "$("${target[@]}" config --format json | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).name")" = wzywt-restore
+          "${target[@]}" up -d --wait --wait-timeout 180 mysql redis
+          "${target[@]}" run --rm --no-deps storage-init
+          load=(node scripts/compose.mjs import-local --env-file .env.restore.local --database "$src/native.sql" --from "$src/media" --avatars "$src/avatars")
+          "${load[@]}"
+          "${load[@]}" --apply
+          if "${load[@]}" --apply > "$src/duplicate.log" 2>&1; then
+            echo "Refusing a repeat SQL import is mandatory"
+            exit 1
+          fi
+          grep -F 'SQL target is not empty' "$src/duplicate.log"
+          node scripts/compose.mjs up --env-file .env.restore.local --verify-media | tee "$src/migration.log"
+          grep -F '[media-manifest] verified 2 objects' "$src/migration.log"
+          "${target[@]}" exec -T web test -s /app/data/media/avatars/999_1.webp
+          expected=$(sha256sum "$src/media/post-videos/2026/12/ab-cd.mp4" | cut -d' ' -f1)
+          actual=$("${target[@]}" exec -T web sha256sum /app/data/media/post-videos/2026/12/ab-cd.mp4 | cut -d' ' -f1)
+          test "$actual" = "$expected"
+          node scripts/deployment/public-entry-smoke.mjs "$CI_LAN_ORIGIN" "ci-$GITHUB_SHA"
       - name: Container diagnostics
         if: failure()
         run: |
@@ -231,6 +261,9 @@ jobs:
       - name: Stop isolated stack
         if: always()
         run: |
+          if [ -f .env.restore.local ]; then
+            node scripts/compose.mjs down --env-file .env.restore.local
+          fi
           if [ -f .env ]; then
             node scripts/compose.mjs down
           fi

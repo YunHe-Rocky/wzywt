@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useToast } from "@/web/components/ui/Toast";
 import { useAuth } from "@/features/auth/client";
 import { getCurrentUser } from "@/features/auth/client/api";
 import { protectedPageLoginRedirect } from "@/features/auth/redirect";
@@ -43,6 +44,7 @@ export function Header() {
   const basePath = pathname.slice(prefix.length) || "/";
   const home = prefix || "/";
   const { user, loaded, logout } = useAuth();
+  const { error: notify } = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
   const [dialog, setDialog] = useState<"password" | "recovery" | "delete" | null>(null);
   const [securityQuestion, setSecurityQuestion] = useState("");
@@ -121,7 +123,7 @@ export function Header() {
                   <button type="button" onClick={() => openDialog("password")}>修改密码</button>
                   <button type="button" onClick={() => openDialog("recovery")}>设置安全问题</button>
                   {user.role !== "admin" && <button type="button" onClick={() => openDialog("delete")}>注销账户</button>}
-                  <button type="button" onClick={() => { setMenuOpen(false); void logout(); }}>退出登录</button>
+                  <button type="button" onClick={() => { setMenuOpen(false); void logout().catch(() => notify("退出失败，请重试")); }}>退出登录</button>
                 </div>}
               </div>
             : <LoginLink pathname={pathname} />)}
