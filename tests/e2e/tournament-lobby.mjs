@@ -181,6 +181,17 @@ async function run(width, mobile) {
     }
 
     const party = publicList.getByRole("radiogroup", { name: /同行人数/ });
+    const searchToggle = button(publicList, "搜索公开房间");
+    await searchToggle.click();
+    const searchRooms = publicList.getByRole("searchbox");
+    await searchRooms.fill(training.name);
+    assert.deepEqual(await publicList.getByRole("heading", { level: 3 }).allTextContents(), [training.name]);
+    await searchRooms.fill("#" + open.code);
+    assert.deepEqual(await publicList.getByRole("heading", { level: 3 }).allTextContents(), [open.name]);
+    assert.deepEqual(await myList.getByRole("heading", { level: 3 }).allTextContents(), [mine.name]);
+    await searchRooms.press("Escape");
+    assert.ok(await searchToggle.evaluate(el => el === document.activeElement));
+    assert.equal(await publicList.getByRole("listitem").count(), 4);
     const choose = size => party.getByRole("radio", { name: size ? size + " 人" : "不限", exact: true });
     await choose(1).check();
     assert.deepEqual(await publicList.getByRole("heading", { level: 3 }).allTextContents(), [open.name, training.name]);

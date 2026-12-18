@@ -66,8 +66,9 @@ try {
     await page.getByTitle("点击复制房间号").click();
     await page.waitForFunction(() => window.__copied === "628319");
     await page.getByRole("button", { name: "确认加入", exact: true }).click();
-    const avatar = page.getByRole("img", { name: "test7的头像", exact: true });
+    const avatar = page.getByRole("list", { name: "参战席位" }).getByRole("img", { name: "test7的头像", exact: true });
     await avatar.waitFor();
+    await avatar.evaluate(el => el.decode());
     assert.ok(await avatar.evaluate(el => el.complete && el.naturalWidth > 0));
     await assertViewportBounds(page, 'room-joined');
     await page.goto(`${base}${prefix}/me`);

@@ -19,7 +19,7 @@ try {
     accent: getComputedStyle(document.body).getPropertyValue("--squad-accent").trim(),
   }));
   assert.ok(homeBrand.inSquadSurface && homeBrand.font.includes("Yanwu Masthead"));
-  assert.equal(homeBrand.accent, "#394cdb");
+  assert.equal(homeBrand.accent, "#087768");
   const codeInput = page.getByRole("textbox", { name: "房间号", exact: true });
   await codeInput.focus();
   await page.keyboard.press("Control+k");

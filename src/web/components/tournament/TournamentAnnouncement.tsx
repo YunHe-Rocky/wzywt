@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useToast } from "@/web/components/ui/Toast";
 import { updateTournament } from "@/features/tournaments/client/api";
+import { TOURNAMENT_ANNOUNCEMENT_MAX_LENGTH } from "@/features/tournaments/model";
 import type { Tournament } from "./TournamentDetail.types";
 
 interface TournamentAnnouncementProps {
@@ -14,87 +15,41 @@ interface TournamentAnnouncementProps {
 }
 
 export function TournamentAnnouncement({ id, tournament, isPlayer, isAdmin, refreshTournament }: TournamentAnnouncementProps) {
-  const [editingAnnouncement, setEditingAnnouncement] = useState(false);
-  const [announcementText, setAnnouncementText] = useState("");
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const { success, error: showError } = useToast();
-  return (
-    <>
-      {editingAnnouncement ? (
-        <div className="room-notice">
-          <span style={{ fontSize: 15, fontWeight: 700, color: "var(--text)", display: "block", marginBottom: 12 }}>
-            编辑公告
-          </span>
-          <textarea
-            aria-label="房间公告"
-            value={announcementText}
-            onChange={(e) => setAnnouncementText(e.target.value)}
-            style={{
-              width: "100%",
-              minHeight: 100,
-              background: "var(--bg-input)",
-              border: "1px solid var(--border)",
-              borderRadius: "var(--radius-sm)",
-              color: "var(--text)",
-              fontSize: 13,
-              padding: "10px 14px",
-              resize: "vertical" as const,
-              outline: "none",
-              boxSizing: "border-box" as const,
-              marginBottom: 12,
-            }}
-          />
-          <div style={{ display: "flex", gap: 8 }}>
-            <button
-              onClick={async () => {
-                const { ok, data } = await updateTournament(id, {
-                  announcement: announcementText || null,
-                });
-                if (ok) {
-                  success("公告已更新");
-                  setEditingAnnouncement(false);
-                  void refreshTournament();
-                } else {
-                  showError(data.error || "更新失败");
-                }
-              }}
-              className="btn-primary"
-              style={{ fontSize: 13, padding: "8px 20px" }}
-            >
-              保存
-            </button>
-            <button
-              onClick={() => setEditingAnnouncement(false)}
-              className="btn-ghost"
-              style={{ fontSize: 13, padding: "8px 20px" }}
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      ) : (tournament.announcement || isAdmin) && (isPlayer || isAdmin) ? (
-        <div className="room-notice">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-            <span style={{ fontSize: 15, fontWeight: 700, color: "var(--text)" }}>
-              房间公告
-            </span>
-            {isAdmin && (
-              <button
-                onClick={() => { setEditingAnnouncement(true); setAnnouncementText(tournament.announcement || ""); }}
-                className="btn-subtle"
-                style={{ fontSize: 12, padding: "4px 12px" }}
-              >
-                编辑
-              </button>
-            )}
-          </div>
-          {(tournament.announcement || "房主暂未发布公告").split("\n").map((line, i) => (
-            <p key={i} style={{ fontSize: 13, color: "var(--text-secondary)", margin: "0 0 4px", lineHeight: 1.6 }}>
-              {line}
-            </p>
-          ))}
-        </div>
-      ) : null}
 
-    </>
-  );
+  async function save() {
+    if (draft === null || !isAdmin || saving) return;
+    setSaving(true);
+    try {
+      const { ok, data } = await updateTournament(id, { announcement: draft || null });
+      if (!ok) { showError(data.error || "更新失败"); return; }
+      success("公告已更新");
+      setDraft(null);
+      await refreshTournament();
+    } catch (error) {
+      showError(error instanceof Error ? error.message : "公告更新失败，请重试");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!isAdmin && (!isPlayer || !tournament.announcement)) return null;
+  if (isAdmin && draft !== null) return <form className="room-notice" onSubmit={event => { event.preventDefault(); void save(); }}>
+    <div className="room-panel-heading"><h2>编辑公告</h2><span>{draft.length} / {TOURNAMENT_ANNOUNCEMENT_MAX_LENGTH}</span></div>
+    <textarea aria-label="房间公告" rows={4} maxLength={TOURNAMENT_ANNOUNCEMENT_MAX_LENGTH}
+      value={draft} disabled={saving} onChange={event => setDraft(event.target.value)} />
+    <div className="room-admin-actions">
+      <button type="submit" className="btn-primary" disabled={saving}>{saving ? "保存中…" : "保存"}</button>
+      <button type="button" className="btn-ghost" disabled={saving} onClick={() => setDraft(null)}>取消</button>
+    </div>
+  </form>;
+  return <section className="room-notice">
+    <div className="room-panel-heading">
+      <h2>房间公告</h2>
+      {isAdmin && <button type="button" className="btn-subtle" onClick={() => setDraft(tournament.announcement || "")}>编辑</button>}
+    </div>
+    <p>{tournament.announcement || "房主暂未发布公告"}</p>
+  </section>;
 }

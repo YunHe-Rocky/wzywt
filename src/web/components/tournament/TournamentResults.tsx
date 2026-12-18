@@ -18,6 +18,8 @@ interface TournamentResultsProps {
 
 export function TournamentResults({ tournament, splitResult, me, ownTeam, isAdmin, isOwner }: TournamentResultsProps) {
   const [splitTab, setSplitTab] = useState("result");
+  // Switching tabs unmounts the editor. Both views must wait for its last PUT before reading.
+  const [pendingWrites] = useState(() => new Map<number, Promise<void>>());
   if (!splitResult) return null;
   const tabs = [
     { key: "result", label: "分队结果" },
@@ -42,6 +44,7 @@ export function TournamentResults({ tournament, splitResult, me, ownTeam, isAdmi
           <section className="room-matchup" aria-labelledby="room-lineup-title">
             <h2 id="room-lineup-title">完整分队结果</h2>
             <TournamentLineupPanel key={`${tournament.id}-${me?.userId}`} tournamentId={tournament.id}
+              pendingWrites={pendingWrites}
               splitResult={splitResult} players={tournament.players} currentUserId={me?.userId}
               canReadPicks={isAdmin || tournament.players.some(player => player.userId === me?.userId)} />
             <dl className="room-balance">
@@ -67,6 +70,8 @@ export function TournamentResults({ tournament, splitResult, me, ownTeam, isAdmi
       )}
       {splitTab === "builder" && (
         <TeamBuilder
+          key={`${tournament.id}-${me?.userId}-${ownTeam}`}
+          pendingWrites={pendingWrites}
           tournamentId={tournament.id}
           teamRed={splitResult.teamRed}
           teamBlue={splitResult.teamBlue}

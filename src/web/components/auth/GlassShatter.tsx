@@ -114,8 +114,9 @@ export function GlassShatter({ cardSelector, onComplete }: Props) {
           position: "fixed",
           left: cardRect.left, top: cardRect.top,
           width: cardRect.w, height: cardRect.h,
-          background: "#e5dfce",
-          borderTop: "3px solid #9b3827",
+          background: "var(--bg-hover)",
+          borderRadius: "var(--radius-lg)",
+          overflow: "hidden",
         }}>
           <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
             {Array.from({ length: 20 }).map((_, i) => {
@@ -125,7 +126,7 @@ export function GlassShatter({ cardSelector, onComplete }: Props) {
               const y2 = y1 + (Math.random() - 0.5) * 40;
               return (
                 <line key={i} x1={`${x1}%`} y1={`${y1}%`} x2={`${x2}%`} y2={`${y2}%`}
-                  stroke="#ae9c85" strokeWidth="0.8"
+                  stroke="var(--border-top)" strokeWidth="0.8"
                   style={{ animation: `crack-line-in 0.16s ease-out ${i * 0.006}s both` }} />
               );
             })}
@@ -144,9 +145,9 @@ export function GlassShatter({ cardSelector, onComplete }: Props) {
         }}>
           <div style={{
             width: "100%", height: "100%",
-            background: s.id % 9 === 0 ? "#b63927" : "#d5cbbb",
+            background: s.id % 9 === 0 ? "var(--accent)" : "#c8e4da",
             clipPath: CLIPS[s.clip],
-            border: "1px solid #baac96",
+            border: "1px solid var(--border-light)",
             animation: `glass-burst ${s.duration}s ease-out ${s.delay}s both`,
             ["--dx" as string]: `${s.dx}px`,
             ["--dy" as string]: `${s.dy}px`,

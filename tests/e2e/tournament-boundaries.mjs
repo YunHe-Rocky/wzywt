@@ -41,8 +41,11 @@ try {
     let publishedSplit = false;
     let roomReads = 0;
     let pickReads = 0;
+    let failPickRead = false;
     let writes = 0;
     let holdRoomRead;
+    const pickWrites = [];
+    const firstPick = Promise.withResolvers();
     const members = Array.from({ length: 10 }, (_, index) => ({
       userId: 7 + index,
       user: { id: 7 + index, username: names[index] },
@@ -64,14 +67,22 @@ try {
     await context.route("**/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === "/api/auth/me") return route.fulfill({ json: { user: authenticated ? user : null } });
-      if (path === "/api/equipment") return route.fulfill({ json: [] });
+      if (path === "/api/equipment") return route.fulfill({ json: ["破军", "影刃"].map((name, index) => ({
+        id: 123 + index, name, tags: ["物理"], stats: [], meta: { tier: 3, price: 2000, imageUrl: "/art/arena.webp" },
+      })) });
       if (path === "/api/resources/leases" && route.request().method() === "POST") {
         const heroes = [{ id: 154, name: "花木兰", roleType: "top" }, { id: 171, name: "张飞", roleType: "support" }];
-        return route.fulfill({ json: { lease: { id: "room-heroes", userId: 7 }, immediate: { "heroes.list": { data: heroes, version: "1" } } } });
+        return route.fulfill({ json: { lease: { id: "room-heroes", userId: user.userId }, immediate: { "heroes.list": { data: heroes, version: "1" } } } });
       }
       if (path.startsWith("/api/tournaments/101") && route.request().method() !== "GET") writes++;
       if (path === "/api/tournaments/101/picks") {
+        if (route.request().method() === "PUT") {
+          pickWrites.push(route.request().postDataJSON());
+          if (pickWrites.length === 1) await firstPick.promise;
+          return route.fulfill({ json: { ok: true } });
+        }
         pickReads++;
+        if (failPickRead) return route.fulfill({ status: 503, json: { error: "阵容读取失败" } });
         return route.fulfill({ json: { picks: [{ userId: 7, heroId: 154, heroName: "花木兰", equipJson: [] }] } });
       }
       if (path === "/api/tournaments/101/split") return route.fulfill({ json: split });
@@ -202,13 +213,53 @@ try {
         path: path.join(artifacts, `lineup-${mobile ? "mobile" : "desktop"}.png`), animations: "disabled",
       });
     }
+    failPickRead = true;
     await page.getByRole("button", { name: "英雄阵容", exact: true }).click();
+    const retryPicks = page.getByRole("button", { name: "重新加载阵容" });
+    await retryPicks.waitFor();
+    assert.equal(await page.getByRole("button", { name: "打开英雄列表" }).count(), 0, "failed reads cannot overwrite a saved build");
+    failPickRead = false;
+    await retryPicks.click();
     const myBuild = page.locator(".room-results .card").filter({ has: page.getByText(names[0], { exact: true }) });
     await myBuild.getByText("对抗路", { exact: true }).waitFor();
     await myBuild.getByRole("button", { name: "打开英雄列表" }).click();
     const options = page.getByRole("listbox", { name: "英雄候选列表" });
     await options.getByText("花木兰", { exact: true }).waitFor();
     assert.equal(await options.getByText("张飞", { exact: true }).count(), 0, "hero choices follow the assigned lane");
+
+    // Exercise both sides, including a blue player without a saved pick.
+    if (mobile) {
+      user.userId = split.teamBlue[0].userId;
+      await page.reload();
+      await page.getByRole("button", { name: "英雄阵容", exact: true }).click();
+      await page.getByRole("button", { name: "打开英雄列表" }).click();
+    }
+    const isPick = request => request.method() === "PUT" && new URL(request.url()).pathname === "/api/tournaments/101/picks";
+    const firstWrite = page.waitForRequest(isPick);
+    await options.getByText("花木兰", { exact: true }).click();
+    await firstWrite;
+    await page.getByRole("button", { name: "选择装备，第 1 格", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "选择装备" });
+    await picker.waitFor();
+    if (mobile) assert.equal(await picker.getByRole("searchbox").evaluate(node => node === document.activeElement), false);
+    await assertViewportBounds(page, "room-equipment");
+    await picker.getByRole("button", { name: /影刃/ }).click();
+    await picker.getByRole("button", { name: /破军/ }).click();
+    await picker.getByRole("button", { name: "完成" }).click();
+    assert.equal(pickWrites.length, 1, "equipment updates wait until the hero write completes");
+    const readsBeforeSwitch = pickReads;
+    await page.getByRole("button", { name: "分队结果", exact: true }).click();
+    await page.getByRole("button", { name: "英雄阵容", exact: true }).click();
+    await page.getByText("正在读取本队阵容…", { exact: true }).waitFor();
+    assert.equal(pickReads, readsBeforeSwitch, "switching tabs must not load stale picks during a write");
+    const saved = page.waitForResponse(response => isPick(response.request()) && response.request().postDataJSON().equipIds.length > 0);
+    firstPick.resolve();
+    await saved;
+    await page.getByRole("button", { name: "打开英雄列表" }).waitFor();
+    assert.equal(pickReads, readsBeforeSwitch + 1, "the active tab reloads after the final save");
+    const pick = { targetUserId: user.userId, team: mobile ? "blue" : "red", roleType: "top", heroId: 154 };
+    assert.deepEqual(pickWrites, [{ ...pick, equipIds: [] }, { ...pick, equipIds: [124, 123] }],
+      "save the final slots in selection order for the assigned team and lane");
 
     publishedSplit = false;
     user.userId = spectator.userId;

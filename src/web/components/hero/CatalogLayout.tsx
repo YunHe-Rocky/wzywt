@@ -8,9 +8,9 @@ import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
 export function CatalogHeading({ section, matches }: { section: "heroes" | "equipment"; matches?: number }) {
   const prefix = usePathname().startsWith("/m/") ? "/m" : "";
   const isHeroes = section === "heroes";
-  return <header className="atlas-title" data-catalog={section}>
+  return <header className="atlas-title">
     <div className="atlas-heading-copy"><h1>{isHeroes ? "英雄图鉴" : "装备图鉴"}</h1>
-      {matches !== undefined && <p role="status">当前结果 <strong>{matches}</strong> {isHeroes ? "位英雄" : "件装备"}</p>}
+      <p role="status">{matches !== undefined && <><strong>{matches}</strong> {isHeroes ? "位英雄" : "件装备"}</>}</p>
     </div>
     <nav aria-label="图鉴目录">
       <Link aria-current={isHeroes ? "page" : undefined} href={prefix + "/heroes"}><ArenaIcon name="crest" />英雄</Link>
@@ -32,28 +32,45 @@ type CatalogFiltersProps = {
 export function CatalogFilters({ entity, search, placeholder, onSearch, selectedLabels, onReset, children }: CatalogFiltersProps) {
   const [expanded, setExpanded] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
+  const filters = useRef<HTMLElement>(null);
   const searchId = useId();
   const choicesId = useId();
-  return <aside className="atlas-filters" aria-label={`筛选${entity}`}>
-    <label htmlFor={searchId}>搜索{entity}</label>
-    <div className="atlas-query-row">
-      <div className="atlas-search"><ArenaIcon name="search" width="18" height="18" />
-        <input ref={searchInput} id={searchId} type="search" aria-label={`搜索${entity}名称`} placeholder={placeholder} value={search} onChange={event => onSearch(event.target.value)} />
+  const active = Boolean(search || selectedLabels.length);
+
+  function showFirstResult() {
+    // A pinned filter bar can change the result set while the list is scrolled.
+    const list = filters.current?.closest(".atlas-layout");
+    if (list && list.getBoundingClientRect().top < 0) {
+      list.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }
+
+  return <aside ref={filters} className="atlas-filters" aria-label={`筛选${entity}`}>
+    <div className="atlas-query">
+      <label htmlFor={searchId}>搜索{entity}</label>
+      <div className="atlas-query-row">
+        <div className="atlas-search"><ArenaIcon name="search" width="18" height="18" />
+          <input ref={searchInput} id={searchId} type="search" aria-label={`搜索${entity}名称`} placeholder={placeholder} value={search}
+            onChange={event => { onSearch(event.target.value); showFirstResult(); }} enterKeyHint="search" />
+        </div>
+        <button type="button" className="atlas-filter-toggle" aria-controls={choicesId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          筛选{selectedLabels.length > 0 && <b>{selectedLabels.length}</b>}<ArenaIcon name="chevron" width="14" height="14" />
+        </button>
       </div>
-      <button type="button" className="atlas-filter-toggle" aria-controls={choicesId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        筛选{selectedLabels.length > 0 && <b>{selectedLabels.length}</b>}<ArenaIcon name="chevron" width="14" height="14" />
-      </button>
+      {active && <div className="atlas-filter-summary">
+        {selectedLabels.length > 0 && <span>{selectedLabels.join(" · ")}</span>}
+        <button type="button" className="atlas-reset" onClick={event => {
+          onReset();
+          showFirstResult();
+          if (event.detail === 0) searchInput.current?.focus();
+        }}>清除筛选</button>
+      </div>}
     </div>
-    <div className="atlas-choices" id={choicesId} data-expanded={expanded}>
+    <div className="atlas-choices" id={choicesId} data-expanded={expanded} onClick={event => {
+      if (event.target instanceof Element && event.target.closest("button")) showFirstResult();
+    }}>
       {children}
     </div>
-    {(search || selectedLabels.length > 0) && <div className="atlas-filter-summary">
-      {!expanded && selectedLabels.length > 0 && <span>{selectedLabels.join(" · ")}</span>}
-      <button type="button" className="atlas-reset" onClick={event => {
-        onReset();
-        if (event.detail === 0) searchInput.current?.focus();
-      }}>清除筛选</button>
-    </div>}
   </aside>;
 }
 

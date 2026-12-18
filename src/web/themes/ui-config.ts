@@ -8,11 +8,11 @@ export interface UIConfig {
 
 export const UI_CONFIG: Record<string, UIConfig> = {
   yanwu: {
-    name: "演武 · 峡谷之夜",
+    name: "演武 · 青绿山水",
     headerNav: "full",
     mobileNav: "dock",
     dock: true,
-    headerHeight: 80,
+    headerHeight: 72,
   },
 };
 

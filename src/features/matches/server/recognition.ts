@@ -7,6 +7,7 @@ import {
   type NormalizedRecognitionResult,
 } from "@/features/matches/model";
 import { prisma } from "@/lib/db";
+import { runtimeLog } from "@/lib/runtime-log";
 import { ServiceError } from "@/lib/service-error";
 import { getMediaStorage } from "@/lib/storage";
 import { requireMatchManager } from "./access";
@@ -294,6 +295,9 @@ async function handleRecognitionFailure(
       data: { recognitionStatus: shouldRetry ? "QUEUED" : "FAILED" },
     });
   });
+  if (error instanceof RecognitionProviderError) {
+    runtimeLog("ocr.provider_failure", { recognitionId, matchId, attemptCount, failureCode: code, ...error.diagnostic }, "warn");
+  }
 }
 
 async function executeClaimedRecognition(task: {

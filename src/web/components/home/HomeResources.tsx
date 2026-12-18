@@ -37,19 +37,16 @@ interface BriefsProps {
 export function HomeTools({ prefix }: { prefix: string }) {
   return (
     <section className={styles.fieldGuide} aria-labelledby="toolbox-title">
-      <h2 id="toolbox-title" className={styles.title}>常用工具</h2>
+      <h2 id="toolbox-title" className={styles.title}><ArenaIcon name="book" />常用工具</h2>
       <nav className={styles.tools} aria-label="赛前与赛后工具">
         <Link className={`${styles.atlas} ${styles.heroes}`} href={prefix + "/heroes"}>
-          <span className={styles.tileLabel}>英雄图鉴<ArenaIcon name="arrow" /></span>
+          <span className={styles.tileLabel}>英雄图鉴</span>
         </Link>
         <Link className={`${styles.atlas} ${styles.gear}`} href={prefix + "/equipment"}>
-          <span className={styles.shield} aria-hidden="true"><ArenaIcon name="shield" /></span>
-          <span className={styles.tileLabel}>装备图鉴<ArenaIcon name="arrow" /></span>
+          <span className={styles.tileLabel}>装备图鉴</span>
         </Link>
-        <Link className={styles.feed} href={prefix + "/combat"}>
-          <span className={styles.feedIcon}><ArenaIcon name="film" /></span>
-          <span>演武动态</span>
-          <ArenaIcon name="arrow" className={styles.toolArrow} />
+        <Link className={`${styles.atlas} ${styles.feed}`} href={prefix + "/combat"}>
+          <span className={styles.tileLabel}>演武动态</span>
         </Link>
       </nav>
       <h3 className={styles.laneTitle}>分路速查</h3>

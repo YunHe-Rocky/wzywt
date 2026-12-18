@@ -10,6 +10,10 @@ const gear = {
   stats: [{ stat: "atk", value: 190 }], effects: [], passiveJson: [],
 };
 const author = { username: "星河" };
+const boots = {
+  ...gear, id: 124, itemId: 124, name: "神速之靴", price: 250, meta: { ...gear.meta, price: 250, tier: 1 },
+  stats: [], tags: ["移动"], effects: [{ name: "神行", desc: "提高移速" }],
+};
 const heroes = [
   { id: 131, heroId: 131, name: "李白", title: "青莲剑仙", roleType: "jungle", heroType: 4 },
   { id: 142, heroId: 142, name: "安琪拉", title: "暗夜萝莉", roleType: "mid", heroType: 2 },
@@ -71,7 +75,7 @@ try {
       if (path === "/api/auth/me") return reply({ user: { userId: 4, username: author.username, role: "user" } });
       if (path === "/api/resources/leases" && route.request().method() === "POST") {
         const { page: catalog } = route.request().postDataJSON();
-        const lists = { heroes, equipment: [gear] };
+        const lists = { heroes, equipment: [gear, boots] };
         assert.ok(Object.hasOwn(lists, catalog), `Unexpected resource lease for ${catalog}`);
         return reply({
           lease: { id: `public-${catalog}`, userId: null },
@@ -97,6 +101,20 @@ try {
     assert.equal(new URL(page.url()).pathname, equipmentPath);
     const item = page.getByRole("link", { name: gear.name, exact: true });
     await item.waitFor();
+    if (prefix) await page.getByRole("button", { name: /^筛选/ }).click();
+    await page.getByRole("button", { name: "从低到高" }).click();
+    const gearNames = page.locator(".atlas-gear-title h2");
+    assert.deepEqual(await gearNames.allTextContents(), [boots.name, gear.name]);
+    await page.getByRole("button", { name: "从高到低" }).click();
+    assert.deepEqual(await gearNames.allTextContents(), [gear.name, boots.name]);
+    const searchGear = page.getByLabel("搜索装备名称");
+    await searchGear.fill("移速");
+    assert.deepEqual(await gearNames.allTextContents(), [boots.name]);
+    await searchGear.fill("物理攻击");
+    assert.deepEqual(await gearNames.allTextContents(), [gear.name]);
+    await page.getByRole("button", { name: "清除筛选" }).click();
+    if (prefix) await page.getByRole("button", { name: /^筛选/ }).click();
+    await assertViewportBounds(page, "equipment-sorting-and-search");
     assert.equal(await item.getAttribute("href"), prefix + "/equipment/123");
     await item.click();
     await page.getByRole("heading", { name: "属性" }).waitFor();

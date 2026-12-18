@@ -1,180 +1,209 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
-import { ROLE_LABELS, ROLE_COLORS, HERO_STAT_PROFILES, calcFinalStats, calcSkillDamage } from "@/core/game";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ROLE_LABELS, HERO_STAT_PROFILES, calcFinalStats, calcSkillDamage,
+  type SkillEffect, type HeroBaseStats, type HeroGrowth, type EquipListItem,
+} from "@/core/game";
 import { HeroSelect } from "@/web/components/hero/HeroSelect";
 import { EquipSelect } from "@/web/components/hero/EquipSelect";
+import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
+import { useToast } from "@/web/components/ui/Toast";
 import { getEquipment } from "@/features/equipment/client/api";
 import { getHero } from "@/features/heroes/client/api";
-import {
-  getTournamentPicks,
-  updateTournamentPick,
-} from "@/features/tournaments/client/api";
+import { getTournamentPicks, updateTournamentPick } from "@/features/tournaments/client/api";
 import type { SplitResult } from "./TournamentDetail.types";
 
-interface SkillEffect { skillIndex: number; skillName: string; type: string; base: number[]; bonuses: { stat: string; ratio: number }[]; }
-interface HeroDetail { id: number; name: string; meta: { imageUrl: string; title: string; heroType?: number }; effects: SkillEffect[]; }
+interface HeroDetail {
+  heroType?: number;
+  meta?: { heroType?: number };
+  effects?: SkillEffect[];
+  baseJson?: HeroBaseStats & Partial<HeroGrowth>;
+}
+
+interface Pick {
+  heroId: number;
+  heroName: string;
+  equipIds: number[];
+}
+
+const stats = [
+  ["atk", "物理攻击", ""], ["ap", "法术攻击", ""],
+  ["hp", "最大生命", ""], ["mp", "最大法力", ""],
+  ["def", "物理防御", ""], ["mdef", "法术防御", ""],
+  ["cdReduce", "冷却缩减", "%"], ["atkSpeed", "攻击速度", "%"],
+  ["critRate", "暴击率", "%"], ["lifesteal", "物理吸血", "%"],
+  ["moveSpeed", "移动速度", ""],
+] as const;
+
+function HeroStats({ detail, equipment }: { detail: HeroDetail; equipment: EquipListItem[] }) {
+  const [target, setTarget] = useState({ def: 400, mdef: 200, hp: 6000 });
+  const base = detail.baseJson;
+  const reference = HERO_STAT_PROFILES[detail.meta?.heroType || detail.heroType || 1];
+  const profile = base ? {
+    base,
+    growth: {
+      hpPerLv: base.hpPerLv || 0, mpPerLv: base.mpPerLv || 0, atkPerLv: base.atkPerLv || 0,
+      apPerLv: base.apPerLv || 0, defPerLv: base.defPerLv || 0, mdefPerLv: base.mdefPerLv || 0,
+      atkSpeedPerLv: base.atkSpeedPerLv || 0,
+    },
+  } : reference;
+  if (!profile) return null;
+  const final = calcFinalStats(profile.base, profile.growth, 15, equipment.flatMap(item => item.stats));
+  const baseline = calcFinalStats(profile.base, profile.growth, 15, []);
+  const damageGroups = (["physical", "magic"] as const).map(type => {
+    const values = new Map<string, number>();
+    for (const skill of detail.effects || []) {
+      if (skill.type !== type) continue;
+      const damage = calcSkillDamage({ skill, stats: final, target }).afterReduction;
+      values.set(skill.skillName, (values.get(skill.skillName) || 0) + damage);
+    }
+    return { type, values };
+  }).filter(group => group.values.size > 0);
+
+  return <details className="room-build-stats">
+    <summary>15 级属性预览{!base && " · 职业参考值"}</summary>
+    <dl>{stats.map(([key, label, unit]) => {
+      const bonus = Math.round(final[key] - baseline[key]);
+      return <div key={key}>
+        <dt>{label}</dt>
+        <dd>{Math.round(final[key])}{unit}{bonus > 0 && <small> +{bonus}{unit}</small>}</dd>
+      </div>;
+    })}</dl>
+    {damageGroups.map(({ type, values }) => {
+      const resistance = type === "physical" ? "def" : "mdef";
+      const label = type === "physical" ? "物理" : "法术";
+      return <div key={type} className="room-build-damage">
+        <h4>{label}伤害</h4>
+        <dl>{Array.from(values, ([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+        <div role="group" aria-label={`目标${label}防御`}>
+          <span>目标{label}防御</span>
+          {[100, 200, 400, 600, 800].map(n => (
+            <button key={n} type="button" onClick={() => setTarget({ ...target, [resistance]: n })}
+              aria-pressed={target[resistance] === n}>{n}</button>
+          ))}
+        </div>
+      </div>;
+    })}
+  </details>;
+}
 
 export function TeamBuilder({
-  tournamentId, teamRed, teamBlue, players, currentUserId, isOwner,
+  tournamentId, teamRed, teamBlue, players, currentUserId, isOwner, pendingWrites,
 }: {
+  pendingWrites: Map<number, Promise<void>>;
   tournamentId: number; teamRed: SplitResult["teamRed"]; teamBlue: SplitResult["teamBlue"];
   players: { userId: number; username: string; isTemp?: boolean }[]; currentUserId: number; isOwner: boolean;
 }) {
-  const [picks, setPicks] = useState<Record<number, { heroId: number; heroName: string; equipIds: number[] }>>({});
+  const [picks, setPicks] = useState<Record<number, Pick>>({});
+  const [equipment, setEquipment] = useState<EquipListItem[]>([]);
   const [details, setDetails] = useState<Record<number, HeroDetail>>({});
-  const [equipData, setEquipData] = useState<Record<number, { stats: { stat: string; value: number }[] }>>({});
-  const [targets, setTargets] = useState<Record<number, { def: number; mdef: number }>>({});
-  const getTarget = (uid: number) => targets[uid] || { def: 400, mdef: 200 };
-  const setTarget = (uid: number, def: number, mdef: number) => setTargets(prev => ({ ...prev, [uid]: { def, mdef } }));
-
+  const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const { toast, error: showError } = useToast();
   const playerMap = useMemo(() => new Map(players.map(p => [p.userId, p])), [players]);
-  const myTeam = useMemo(() => { if (teamRed.some(p => p.userId === currentUserId)) return "red"; if (teamBlue.some(p => p.userId === currentUserId)) return "blue"; return null; }, [teamRed, teamBlue, currentUserId]);
+  const team = teamRed.some(p => p.userId === currentUserId) ? "red" : teamBlue.some(p => p.userId === currentUserId) ? "blue" : null;
 
   useEffect(() => {
-    getEquipment().then(({ data: items }) => {
-      const map: typeof equipData = {};
-      for (const item of items) map[item.id] = { stats: item.stats };
-      setEquipData(map);
-    });
-  }, []);
+    if (!team) return;
+    const controller = new AbortController();
+    const report = (message: string) => toast(message, "error");
+    void getEquipment(controller.signal).then(({ data, ok }) => {
+      if (ok && Array.isArray(data)) setEquipment(data);
+      else report("装备数据暂时无法读取");
+    }).catch(() => { if (!controller.signal.aborted) report("装备数据暂时无法读取"); });
 
-  useEffect(() => {
-    getTournamentPicks(tournamentId).then(({ data }) => {
-      if (!data.picks?.length) return;
-      const map: typeof picks = {};
+    void Promise.all(pendingWrites.values()).then(async () => {
+      if (controller.signal.aborted) return;
+      const { data, ok } = await getTournamentPicks(tournamentId);
+      if (controller.signal.aborted) return;
+      if (!ok || !Array.isArray(data.picks)) { setLoadError(data.error || "阵容暂时无法读取"); return; }
+      const map: Record<number, Pick> = {};
       for (const pick of data.picks) {
-        map[pick.userId] = {
-          heroId: pick.heroId,
-          heroName: pick.heroName,
-          equipIds: pick.equipJson || [],
-        };
+        map[pick.userId] = { heroId: pick.heroId, heroName: pick.heroName, equipIds: pick.equipJson || [] };
         if (pick.heroId > 0) {
-          getHero<HeroDetail>(pick.heroId).then(({ data: hero }) => {
-            if (!hero.error) setDetails((prev) => ({ ...prev, [pick.userId]: hero }));
-          });
+          void getHero<HeroDetail>(pick.heroId, controller.signal).then(({ ok, data: hero }) => {
+            if (ok) setDetails(prev => ({ ...prev, [pick.heroId]: hero }));
+          }).catch(() => { /* A missing hero preview must not block the lineup. */ });
         }
       }
       setPicks(map);
+      setReady(true);
+    }).catch(() => { if (!controller.signal.aborted) setLoadError("阵容暂时无法读取"); });
+    return () => controller.abort();
+  }, [tournamentId, team, toast, pendingWrites, attempt]);
+
+  if (!team) return <p className="card">分队后的参战选手可以在这里选择英雄和装备。</p>;
+  if (loadError) return <div className="card" role="alert">{loadError} <button className="btn-subtle" type="button"
+    onClick={() => { setLoadError(""); setAttempt(n => n + 1); }}>重新加载阵容</button></div>;
+  if (!ready) return <p className="card" role="status">正在读取本队阵容…</p>;
+
+  const members = team === "red" ? teamRed : teamBlue;
+
+  function save(uid: number, data: Partial<Pick>) {
+    const next = { ...(picks[uid] || { heroId: 0, heroName: "", equipIds: [] }), ...data };
+    setPicks(prev => ({ ...prev, [uid]: next }));
+    if (!next.heroId) return;
+    const member = members.find(item => item.userId === uid);
+    // Each PUT replaces all slots. Serialize writes for this player and skip superseded drafts.
+    const queue = pendingWrites;
+    const previous = queue.get(uid) ?? Promise.resolve();
+    const write = previous.then(async () => {
+      if (queue.get(uid) !== write) return;
+      try {
+        const result = await updateTournamentPick(tournamentId, {
+          targetUserId: uid, team, roleType: member?.assignedRole ?? member?.roleType,
+          heroId: next.heroId, equipIds: next.equipIds,
+        });
+        if (!result.ok && queue.get(uid) === write) showError(result.data.error || "阵容未保存，请重试");
+      } catch {
+        if (queue.get(uid) === write) showError("阵容未保存，请检查网络");
+      } finally {
+        if (queue.get(uid) === write) queue.delete(uid);
+      }
     });
-  }, [tournamentId]);
+    queue.set(uid, write);
+  }
 
-  const save = (uid: number, data: { heroId?: number; heroName?: string; equipIds?: number[] }) => {
-    const m = { ...(picks[uid] || { heroId: 0, heroName: "", equipIds: [] }), ...data };
-    setPicks(prev => ({ ...prev, [uid]: m }));
-    updateTournamentPick(tournamentId, {
-      targetUserId: uid,
-      heroId: m.heroId,
-      heroName: m.heroName,
-      equipIds: m.equipIds,
-    }).catch(() => {});
-  };
+  async function chooseHero(uid: number, id: string, heroName: string) {
+    const heroId = Number(id);
+    save(uid, { heroId, heroName });
+    if (details[heroId]) return;
+    try {
+      const { ok, data } = await getHero<HeroDetail>(heroId);
+      if (ok) setDetails(prev => ({ ...prev, [heroId]: data }));
+    } catch { showError("英雄属性暂时无法读取"); }
+  }
 
-  const onHero = async (uid: number, heroId: string, heroName: string) => {
-    save(uid, { heroId: parseInt(heroId), heroName });
-    const { data } = await getHero<HeroDetail>(heroId);
-    setDetails((prev) => ({ ...prev, [uid]: data }));
-  };
-
-  const StatsRow = ({ label, value, bonus, unit }: { label: string; value: number; bonus: number; unit: string }) => (
-    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, lineHeight: 1.7 }}>
-      <span style={{ color: "var(--text-muted)" }}>{label}</span>
-      <span><b>{Math.round(value)}{unit}</b>{bonus > 0 && <span style={{ color: "#44aacc", fontSize: 10 }}> +{bonus}</span>}</span>
-    </div>
-  );
-
-  const renderTeam = (members: SplitResult["teamRed"], teamName: string, color: string) => (
-    <div key={teamName} style={{ flex: 1, minWidth: 300 }}>
-      <h3 style={{ fontSize: 16, fontWeight: 700, color, margin: "0 0 4px", textAlign: "center" }}>{teamName === "red" ? "🔴 红队" : "🔵 蓝队"}</h3>
-      {members.map(p => {
-        const lane = p.assignedRole ?? p.roleType;
-        const player = playerMap.get(p.userId); const pick = picks[p.userId];
-        const canEdit = (p.userId === currentUserId) || (isOwner && myTeam === teamName && player?.isTemp);
-        const detail = details[p.userId];
-        return (
-          <div key={p.userId} className="card" style={{ padding: 12, marginBottom: 8 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-              <span style={{ padding: "2px 8px", borderRadius: 4, fontSize: 11, fontWeight: 600, background: ROLE_COLORS[lane] + "18", color: ROLE_COLORS[lane] }}>{ROLE_LABELS[lane]}</span>
-              <span style={{ fontSize: 13, fontWeight: 600 }}>{player?.username || "?"}</span>
-              {player?.isTemp && <span style={{ fontSize: 10, color: "var(--text-muted)", background: "var(--bg-hover)", padding: "1px 5px", borderRadius: 3 }}>补位</span>}
-              {pick?.heroId > 0 && <span style={{ fontSize: 13, fontWeight: 700, color: "var(--gold)", marginLeft: "auto" }}>{pick.heroName}</span>}
-              {pick?.equipIds && pick.equipIds.length > 0 && <span style={{ fontSize: 10, color: "var(--text-muted)", marginLeft: 4 }}>{pick.equipIds.length}件{pick.equipIds.length > 6 ? "(24格)" : ""}</span>}
-            </div>
-            {canEdit && <div style={{ marginBottom: 8 }}><HeroSelect roleType={lane} value={String(pick?.heroId || "")} onChange={(id, name) => onHero(p.userId, id, name)} /></div>}
-            {canEdit && <EquipSelect value={pick?.equipIds || []} onChange={ids => save(p.userId, { equipIds: ids })} />}
-            {/* 展示队友的出装 */}
-            {!canEdit && pick?.equipIds && pick.equipIds.length > 0 && (
-              <div style={{ display: "flex", gap: 4, marginBottom: 8 }}>
-                {pick.equipIds.map(eid => {
-                  const e = equipData[eid];
-                  return e ? <img key={eid} alt="" title={e.stats?.map(s => `${s.stat}:${s.value}`).join(",") || ""}
-                    src={`/equipment/images/${eid}.png`} style={{ width: 28, height: 28, borderRadius: 4, border: "1px solid var(--border)" }}
-                    onError={t => { (t.target as HTMLImageElement).style.display = "none"; }} /> : null;
-                })}
-              </div>
-            )}
-
-            {pick?.heroId > 0 && detail && (() => {
-              // 优先读 DB 的 baseJson，没有则用默认模板
-              const baseJson = (detail as any).baseJson;
-              const profile = baseJson
-                ? { base: baseJson, growth: { hpPerLv: baseJson.hpPerLv || 0, mpPerLv: baseJson.mpPerLv || 0, atkPerLv: baseJson.atkPerLv || 0, apPerLv: baseJson.apPerLv || 0, defPerLv: baseJson.defPerLv || 0, mdefPerLv: baseJson.mdefPerLv || 0, atkSpeedPerLv: baseJson.atkSpeedPerLv || 0 } }
-                : HERO_STAT_PROFILES[detail.meta?.heroType || 1];
-              if (!profile) return null;
-              const equips: { stat: string; value: number }[] = [];
-              for (const eid of (pick?.equipIds || [])) { const ed = equipData[eid]; if (ed) for (const s of ed.stats) equips.push(s); }
-              const S = calcFinalStats(profile.base, profile.growth, 15, equips);
-              const S0 = calcFinalStats(profile.base, profile.growth, 15, []);
-              const T = { ...getTarget(p.userId), hp: 6000 };
-              const sumDmg = (list: SkillEffect[]) => { const m = new Map<string, number>(); for (const e of list) { const d = calcSkillDamage({ skill: { ...e, skillName: e.skillName } as any, stats: S, target: T }); m.set(e.skillName, (m.get(e.skillName) || 0) + d.afterReduction); } return Array.from(m.entries()); };
-              const phys = (detail.effects || []).filter(e => e.type === "physical");
-              const mag = (detail.effects || []).filter(e => e.type === "magic");
-
-              return (
-                <div style={{ marginTop: 8, padding: "10px 14px", background: "var(--bg-hover)", borderRadius: 8, fontSize: 12 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1px 24px", marginBottom: 8 }}>
-                    <StatsRow label="物理攻击" value={S.atk} bonus={Math.round(S.atk - S0.atk)} unit="" />
-                    <StatsRow label="法术攻击" value={S.ap} bonus={Math.round(S.ap - S0.ap)} unit="" />
-                    <StatsRow label="最大生命" value={S.hp} bonus={Math.round(S.hp - S0.hp)} unit="" />
-                    <StatsRow label="最大法力" value={S.mp} bonus={Math.round(S.mp - S0.mp)} unit="" />
-                    <StatsRow label="物理防御" value={S.def} bonus={Math.round(S.def - S0.def)} unit="" />
-                    <StatsRow label="法术防御" value={S.mdef} bonus={Math.round(S.mdef - S0.mdef)} unit="" />
-                    <StatsRow label="冷却缩减" value={S.cdReduce} bonus={0} unit="%" />
-                    <StatsRow label="攻击速度" value={S.atkSpeed} bonus={0} unit="%" />
-                    <StatsRow label="暴击率" value={S.critRate} bonus={0} unit="%" />
-                    <StatsRow label="物理吸血" value={S.lifesteal} bonus={0} unit="%" />
-                    <StatsRow label="移动速度" value={S.moveSpeed} bonus={0} unit="" />
-                  </div>
-
-                  {(phys.length > 0 || mag.length > 0) && (
-                    <div style={{ display: "flex", gap: 16, marginBottom: 4 }}>
-                      {phys.length > 0 && <div style={{ flex: 1, padding: "6px 10px", borderRadius: 6, background: "rgba(224,85,85,0.04)", border: "1px solid rgba(224,85,85,0.1)" }}><div style={{ fontSize: 10, color: "#e05555", fontWeight: 600, marginBottom: 3 }}>物理</div>{sumDmg(phys).map(([n, d]) => <div key={n} style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}><span style={{ color: "var(--text-secondary)" }}>{n}</span><b style={{ color: "#e05555" }}>{d}</b></div>)}</div>}
-                      {mag.length > 0 && <div style={{ flex: 1, padding: "6px 10px", borderRadius: 6, background: "rgba(68,136,240,0.04)", border: "1px solid rgba(68,136,240,0.1)" }}><div style={{ fontSize: 10, color: "#5588cc", fontWeight: 600, marginBottom: 3 }}>法术</div>{sumDmg(mag).map(([n, d]) => <div key={n} style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}><span style={{ color: "var(--text-secondary)" }}>{n}</span><b style={{ color: "#5588cc" }}>{d}</b></div>)}</div>}
-                    </div>
-                  )}
-
-                  {pick?.heroId > 0 && (
-                    <div style={{ display: "flex", gap: 8, marginTop: 6, fontSize: 10 }}>
-                      {([["物", "#e05555", getTarget(p.userId).def, (v: number) => setTarget(p.userId, v, getTarget(p.userId).mdef)], ["法", "#5588cc", getTarget(p.userId).mdef, (v: number) => setTarget(p.userId, getTarget(p.userId).def, v)]] as [string, string, number, (v: number) => void][]).map(([l, c, val, fn]) => (
-                        <span key={l}>
-                          <span style={{ color: c, fontWeight: 600 }}>{l}防</span>
-                          {[{ n: 100 }, { n: 200 }, { n: 400 }, { n: 600 }, { n: 800 }].map(({ n }) => (
-                            <button key={n} onClick={() => fn(n)}
-                              style={{ padding: "0 3px", borderRadius: 2, fontSize: 9, cursor: "pointer", marginLeft: 2, border: val === n ? `1px solid ${c}` : "1px solid var(--border)", background: val === n ? `${c}18` : "transparent", color: val === n ? c : "var(--text-muted)" }}>{n}</button>
-                          ))}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                </div>
-              );
-            })()}
-          </div>
-        );
-      })}
-    </div>
-  );
-
-  return <div style={{ marginTop: 24 }}><div style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>{myTeam === "red" && renderTeam(teamRed, "red", "#e05555")}{myTeam === "blue" && renderTeam(teamBlue, "blue", "#4488f0")}</div></div>;
+  return <section className="room-builder" data-team={team}>
+    <h3><ArenaIcon name="crest" />{team === "red" ? "红队" : "蓝队"}阵容</h3>
+    {members.map(member => {
+      const lane = member.assignedRole ?? member.roleType;
+      const player = playerMap.get(member.userId);
+      const pick = picks[member.userId];
+      const self = member.userId === currentUserId;
+      const canEdit = self || (isOwner && player?.isTemp);
+      const items = (pick?.equipIds ?? []).map(id => equipment.find(item => item.id === id))
+        .filter(item => item !== undefined);
+      return <article key={member.userId} className="card room-build-player" data-self={self}>
+        <header>
+          <span>{ROLE_LABELS[lane]}</span>
+          <strong>{player?.username || "未知选手"}</strong>
+          {self && <small>我</small>}
+          {player?.isTemp && <small>补位</small>}
+          {!canEdit && <b>{pick?.heroId ? pick.heroName : "待选英雄"}</b>}
+        </header>
+        {canEdit ? <>
+          <HeroSelect roleType={lane} value={String(pick?.heroId || "")} onChange={(id, name) => void chooseHero(member.userId, id, name)} />
+          <EquipSelect items={equipment} value={pick?.equipIds || []} onChange={ids => save(member.userId, { equipIds: ids })} />
+          {!pick?.heroId && !!pick?.equipIds.length && <p>选好英雄后会一起保存装备。</p>}
+        </> : items.length > 0 && <div className="room-team-equipment">
+          {items.map(item => <img key={item.id} alt={item.name} title={item.name}
+            src={item.meta.imageUrl || `/equipment/images/${item.id}.png`} />)}
+        </div>}
+        {pick?.heroId > 0 && details[pick.heroId] && <HeroStats detail={details[pick.heroId]} equipment={items} />}
+      </article>;
+    })}
+  </section>;
 }

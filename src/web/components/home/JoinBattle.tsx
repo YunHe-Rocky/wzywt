@@ -113,12 +113,18 @@ export function JoinBattle({ onBusyChange }: { onBusyChange: (busy: boolean) => 
       <label htmlFor="entry-code">房间号</label>
       <div className={styles.codeControls}>
         <span aria-hidden="true">#</span>
-        <RoomCodeInput ref={input} id="entry-code" value={code} placeholder="6 位房间号"
+        <RoomCodeInput ref={input} id="entry-code" value={code} placeholder="输入 6 位房间号"
           aria-invalid={Boolean(error)}
           aria-describedby={error ? "entry-code-error" : undefined}
           onValueChange={value => { setCode(value); setError(""); }}
           onPasteError={() => setError("请粘贴一个完整的 6 位房间号或组队邀请")} disabled={busy} />
-        <button type="submit" disabled={!loaded || busy}>进房<ArenaIcon name="arrow" width="16" height="16" /></button>
+        {code ? <button type="button" className={styles.clearCode} aria-label="清空房间号" disabled={busy}
+          onClick={() => { setCode(""); setError(""); input.current?.focus(); }}>
+          <ArenaIcon name="plus" width="18" height="18" />
+        </button> : <span className={styles.pasteHint}>也可粘贴组队邀请</span>}
+        <button type="submit" aria-label="进房" disabled={!loaded || busy}>
+          {busy ? "查询中…" : <>进房<ArenaIcon name="arrow" width="18" height="18" /></>}
+        </button>
       </div>
       {error && <p id="entry-code-error" className={styles.codeError} role="alert">{error}</p>}
     </form>

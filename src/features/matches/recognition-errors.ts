@@ -7,6 +7,7 @@ const MESSAGES: Record<string, string> = {
   OCR_BUSY: "识别服务正在处理其他任务，系统会稍后自动重试；若最终失败，可保留截图再次识别。",
   OCR_TIMEOUT: "识别耗时超过限制，请稍后重试；反复超时请管理员检查 OCR 服务负载。",
   OCR_UNAVAILABLE: "暂时无法连接识别服务，请管理员检查独立 OCR 服务是否运行、地址是否正确；已上传截图会保留。",
+  OCR_PROVIDER_FAILED: "识别服务返回错误，请管理员查看 OCR 服务日志；已上传截图会保留。",
   SERVICE_UNAVAILABLE: "识别服务调用失败，请管理员检查服务状态、六图支持和令牌配置后重试；已上传截图会保留。",
   BUSINESS_VALIDATION_FAILED: "截图证据校验失败，请核对或重新上传六类截图后重试。",
   STALE_WORKER: "识别任务中断，请稍后重试；若反复发生，请管理员检查后台任务进程。",
@@ -18,5 +19,5 @@ export function recognitionFailureMessage(code: string | null | undefined): stri
 }
 
 export function isRetryableRecognitionFailure(code: string): boolean {
-  return ["SERVICE_UNAVAILABLE", "RECOGNITION_FAILED", "OCR_UNAVAILABLE", "OCR_TIMEOUT", "OCR_BUSY"].includes(code);
+  return ["SERVICE_UNAVAILABLE", "RECOGNITION_FAILED", "OCR_UNAVAILABLE", "OCR_PROVIDER_FAILED", "OCR_TIMEOUT", "OCR_BUSY"].includes(code);
 }

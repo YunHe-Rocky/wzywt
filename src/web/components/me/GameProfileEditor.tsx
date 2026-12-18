@@ -48,10 +48,10 @@ export function GameProfileEditor({ gameNickname, gameId }: Props) {
     <form id="game-identity" onSubmit={save} className="dossier-section identity-form" aria-label="游戏资料">
       <div>
         <h2>游戏身份</h2>
-        <p className="text-xs text-text-muted mt-1 mb-0">仅赛事房主和次房主可在成员列表中查看。</p>
+        <p className="dossier-caption">仅赛事房主和次房主可在成员列表中查看。</p>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <label className="flex flex-col gap-1.5 text-xs font-semibold text-text-muted">
+      <div className="identity-fields">
+        <label>
           游戏昵称
           <input
             name="gameNickname"
@@ -60,10 +60,9 @@ export function GameProfileEditor({ gameNickname, gameId }: Props) {
             autoComplete="nickname"
             onChange={(event) => setNickname(event.target.value)}
             placeholder="例如：演武堂主"
-            className="min-h-11 px-3 rounded-md border border-border bg-input text-sm text-text focus:outline-none focus:border-gold/40"
           />
         </label>
-        <label className="flex flex-col gap-1.5 text-xs font-semibold text-text-muted">
+        <label>
           游戏 ID
           <input
             name="gameId"
@@ -72,12 +71,11 @@ export function GameProfileEditor({ gameNickname, gameId }: Props) {
             autoComplete="off"
             onChange={(event) => setId(event.target.value)}
             placeholder="请输入游戏内 ID"
-            className="min-h-11 px-3 rounded-md border border-border bg-input text-sm text-text focus:outline-none focus:border-gold/40"
           />
         </label>
       </div>
-      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-        <button type="submit" disabled={saving} className="btn-primary min-h-11 sm:min-w-[120px] disabled:opacity-50">
+      <div className="grid gap-2">
+        <button type="submit" disabled={saving} className="btn-ghost disabled:opacity-50">
           {saving ? "保存中..." : "保存游戏资料"}
         </button>
         {message && (

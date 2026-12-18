@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { formatRoomInvite, isTournamentRegistrationWindowOpen, TOURNAMENT_CAPACITY } from "@/features/tournaments/model";
+import { isTournamentRegistrationWindowOpen, TOURNAMENT_CAPACITY } from "@/features/tournaments/model";
 import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
-import { copyText } from "@/web/components/ui/clipboard";
+import { copyRoomInvite, copyText } from "@/web/components/ui/clipboard";
 import { useToast } from "@/web/components/ui/Toast";
 import styles from "./HomeRoomBoard.module.css";
 
@@ -24,6 +24,9 @@ interface HomeRoomBoardProps {
   loading: boolean;
   error: boolean;
   onRetry: () => void;
+  refreshing: boolean;
+  refreshFailed: boolean;
+  onRefresh: () => void;
   expandedId: number | null;
   onExpand: (id: number | null) => void;
 }
@@ -32,7 +35,6 @@ const deadlineFormat = new Intl.DateTimeFormat("zh-CN", {
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
 });
 const seats = Array.from({ length: TOURNAMENT_CAPACITY }, (_, index) => index);
-const localHostnames = new Set(["localhost", "0.0.0.0", "[::1]", "[::]"]);
 
 function availability(room: PublicHomeRoom, open: boolean) {
   if (room.status === "completed") return "已分队";
@@ -41,7 +43,9 @@ function availability(room: PublicHomeRoom, open: boolean) {
   return open ? `缺 ${TOURNAMENT_CAPACITY - room._count.players} 人` : "报名截止";
 }
 
-export function HomeRoomBoard({ rooms, prefix, loading, error, onRetry, expandedId, onExpand }: HomeRoomBoardProps) {
+export function HomeRoomBoard({
+  rooms, prefix, loading, error, onRetry, refreshing, refreshFailed, onRefresh, expandedId, onExpand,
+}: HomeRoomBoardProps) {
   const { success, error: toastError } = useToast();
   const [now, setNow] = useState(Date.now);
 
@@ -77,12 +81,8 @@ export function HomeRoomBoard({ rooms, prefix, loading, error, onRetry, expanded
   }
 
   async function copyInvite(room: PublicHomeRoom) {
-    const url = new URL(`/tournaments/${room.id}`, window.location.origin);
-    // A teammate opening a loopback URL would reach their own device.
-    const host = url.hostname.replace(/\.$/, "");
-    const localOnly = localHostnames.has(host) || host.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(host);
     try {
-      await copyText(formatRoomInvite(room.name, room.code, localOnly ? undefined : url.href));
+      await copyRoomInvite(room);
       success("组队邀请已复制，可以发给队友了");
     } catch {
       toastError(`复制失败，可分享房间号 #${room.code}`);
@@ -91,15 +91,23 @@ export function HomeRoomBoard({ rooms, prefix, loading, error, onRetry, expanded
 
   return <section className={styles.board} aria-labelledby="rooms-title">
     <header className={styles.header}>
-      <h2 id="rooms-title">公开房间</h2>
+      <h2 id="rooms-title"><ArenaIcon name="swords" />公开房间</h2>
+      {!loading && !error && <button className={styles.refresh} type="button" onClick={onRefresh}
+        disabled={refreshing} aria-label="刷新公开房间" title="刷新公开房间">
+        <ArenaIcon name="refresh" width="17" height="17" />
+      </button>}
       <Link href={`${prefix}/tournaments`} className={styles.all}>全部房间<ArenaIcon name="chevron" width="15" height="15" /></Link>
     </header>
+    {!loading && !error && <div className={styles.update} role="status">
+      {refreshing ? "正在刷新房间…" : refreshFailed ? "刷新失败，仍显示上次的房间列表" : ""}
+    </div>}
     {error ? <div className={styles.message} role="alert">
       <p>暂时无法读取公开房间</p><button type="button" onClick={onRetry}>重新加载</button>
     </div> : loading ? <div className={styles.message} role="status">正在加载房间…</div> :
       rooms.length === 0 ? <div className={styles.empty}>
         <span className={styles.emptyIcon}><ArenaIcon name="users" width="23" height="23" /></span>
-        <div><h3>暂无公开房间</h3><p>收到邀请后，也可以凭房间号进房。</p></div>
+        <div><h3>暂无公开房间</h3><p>可以自己开一局，或粘贴好友发来的组队邀请。</p></div>
+        <Link href={prefix + "/tournaments#create-room"}><ArenaIcon name="plus" width="16" height="16" />开一局</Link>
       </div> : <div className={styles.list}>
         {rooms.slice(0, 6).map(room => {
           const count = room._count.players;

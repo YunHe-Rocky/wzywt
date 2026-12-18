@@ -195,12 +195,13 @@ async function testOcrTransportGuards(): Promise<void> {
       [413, "private-path", "OCR_IMAGE_TOO_LARGE", false],
       [422, "private-input", "OCR_INPUT_INVALID", false],
       [429, "private-service", "OCR_BUSY", true],
-      [503, "private-service", "OCR_UNAVAILABLE", true],
+      [503, "private-service", "OCR_PROVIDER_FAILED", true],
     ] as const) {
       globalThis.fetch = async () => Response.json({ detail }, { status });
       await assert.rejects(() => recognizeMatchScreenshots(sixFiles), (error: unknown) => {
         assert.ok(error instanceof RecognitionProviderError);
         assert.equal(error.failureCode, code);
+        assert.deepEqual(error.diagnostic, { httpStatus: status });
         assert.equal(isRetryableRecognitionFailure(error.failureCode), retryable);
         assert.ok(recognitionFailureMessage(code));
         assert.doesNotMatch(error.message, /private-/);
@@ -226,10 +227,18 @@ async function testOcrTransportGuards(): Promise<void> {
       (error: unknown) => error instanceof ServiceError && error.status === 503,
     );
 
-    globalThis.fetch = async () => { throw new TypeError("connection refused"); };
+    globalThis.fetch = async () => {
+      throw new TypeError("private-failure", { cause: Object.assign(new Error("private-endpoint"), { code: "ECONNREFUSED" }) });
+    };
     await assert.rejects(
       () => recognizeMatchScreenshots(files),
-      (error: unknown) => error instanceof ServiceError && error.status === 503,
+      (error: unknown) => {
+        assert.ok(error instanceof RecognitionProviderError);
+        assert.equal(error.failureCode, "OCR_UNAVAILABLE");
+        assert.deepEqual(error.diagnostic, { networkCode: "ECONNREFUSED" });
+        assert.doesNotMatch(error.message, /private-/);
+        return true;
+      },
     );
   } finally {
     globalThis.fetch = originalFetch;

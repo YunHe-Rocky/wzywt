@@ -27,6 +27,8 @@ export function HomePage() {
   const [view, setView] = useState<(typeof views)[number]["id"]>("rooms");
   const [entryMode, setEntryMode] = useState<"code" | "browse">("code");
   const [joining, setJoining] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [featuredId, setFeaturedId] = useState<number | null>(null);
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const codePanel = useRef<HTMLDivElement>(null);
@@ -45,6 +47,18 @@ export function HomePage() {
     window.addEventListener("hashchange", revealInvite);
     return () => window.removeEventListener("hashchange", revealInvite);
   }, []);
+
+  async function refreshRooms() {
+    setRefreshing(true);
+    try {
+      await loadResource<PublicHomeRoom[]>("home.public-tournaments", true);
+      setRefreshFailed(false);
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   function inspectFeatured() {
     if (!featured) return;
@@ -76,20 +90,19 @@ export function HomePage() {
 
   return (
     <div className={`page-shell page-shell--wide arena-home ${styles.home}`}>
-      <div className={styles.mast}>
+      <div>
         <header className={styles.cover}>
           <div className={styles.art} aria-hidden="true">
-            <Image src="/art/matchday-swordsman.webp" alt="" fill priority
-              sizes="(max-width: 1200px) 100vw, 1184px" />
+            <Image src="/art/jade-valley.webp" alt="" fill priority unoptimized />
           </div>
           <p className={styles.format}>王者荣耀<span aria-hidden="true" />5v5 好友赛</p>
-          <h1 id="arena-title">内战组局</h1>
+          <h1 id="arena-title">内战组局<span aria-hidden="true">演武</span></h1>
           <div className={styles.actions}>
             <Link href={prefix + "/tournaments#create-room"} className={styles.create}>
               <ArenaIcon name="plus" />创建房间
             </Link>
             <Link href={prefix + "/tournaments#lobby-tournaments"} className={styles.mine}>
-              我的房间<ArenaIcon name="arrow" />
+              <ArenaIcon name="users" />我的房间
             </Link>
           </div>
         </header>
@@ -103,7 +116,6 @@ export function HomePage() {
               onClick={() => setEntryMode("browse")}><ArenaIcon name="search" />找公开局</button>
           </div>
           <div id="home-code-panel" className={styles.codePanel} ref={codePanel} hidden={entryMode !== "code"}>
-            <p className={styles.inviteHelp}>可粘贴房间号或组队邀请</p>
             <JoinBattle onBusyChange={setJoining} />
           </div>
           <div id="home-browse-panel" className={styles.browsePanel} hidden={entryMode !== "browse"}>
@@ -151,6 +163,7 @@ export function HomePage() {
       <div className={styles.floor} data-view={view}>
         <div className={styles.rooms} id="home-rooms">
           <HomeRoomBoard rooms={rooms} loading={loading} error={Boolean(error)} onRetry={retry} prefix={prefix}
+            refreshing={refreshing} refreshFailed={refreshFailed} onRefresh={refreshRooms}
             expandedId={expandedId} onExpand={setExpandedId} />
         </div>
         <div id="home-tools" className={styles.tools}><HomeTools prefix={prefix} /></div>
