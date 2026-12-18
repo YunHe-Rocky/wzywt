@@ -14,6 +14,7 @@ const output = path.resolve(".cache/test-results/2026-09-16-combat-admin/browser
 await mkdir(output, { recursive: true });
 const bundled = await build({
   stdin: { contents: `import React from "react"; import { createRoot } from "react-dom/client";
+    import { SessionProvider } from "@/features/auth/client";
     import { AdminShell } from "@/web/components/admin/AdminShell";
     import { AdminDashboard } from "@/web/components/admin/AdminDashboard";
     import { CombatPostManager } from "@/web/components/admin/CombatPostManager";
@@ -22,15 +23,18 @@ const bundled = await build({
     import { Dock } from "@/web/components/layout/alternate/Dock";
     import { ToastProvider } from "@/web/components/ui/Toast";
     const pathname=location.pathname;
-    const content=pathname.includes("admin") ? <AdminShell username="测试管理员">{pathname.endsWith("/combat") ? <CombatPostManager/> : <AdminDashboard/>}</AdminShell> : pathname==="/player" ? <CombatVideoPlayer src="/video"/> : <><CombatWall/><Dock/></>;
+    const content=pathname.includes("admin") ? <AdminShell username="测试管理员">{pathname.endsWith("/combat") ? <CombatPostManager/> : <AdminDashboard/>}</AdminShell> : pathname==="/player" ? <CombatVideoPlayer src="/video"/> : <SessionProvider pathname={pathname}><CombatWall/><Dock/></SessionProvider>;
     createRoot(document.getElementById("root")).render(<React.StrictMode><ToastProvider>{content}</ToastProvider></React.StrictMode>);`, loader: "tsx", resolveDir: process.cwd() },
-  bundle: true, write: false, format: "iife", jsx: "automatic", define: { "process.env.NODE_ENV": JSON.stringify(process.env.E2E_REACT_MODE || "development") },
-  plugins: [{ name: "test-navigation-and-session", setup(builder) {
-    builder.onResolve({ filter: /^(next\/link|next\/navigation|@\/features\/auth\/client)$/ }, args => ({ path: args.path, namespace: "test" }));
+  bundle: true, write: false, format: "iife", jsx: "automatic", define: {
+    "process.env.NODE_ENV": JSON.stringify(process.env.E2E_REACT_MODE || "development"),
+    // next/image reads this compile-time value in the Next client bundle.
+    "process.env.__NEXT_IMAGE_OPTS": "undefined",
+  },
+  plugins: [{ name: "test-navigation", setup(builder) {
+    builder.onResolve({ filter: /^(next\/link|next\/navigation)$/ }, args => ({ path: args.path, namespace: "test" }));
     builder.onLoad({ filter: /.*/, namespace: "test" }, args => ({ loader: "jsx", resolveDir: process.cwd(), contents:
       args.path === "next/link" ? `import React from "react"; export default function Link({prefetch,children,...props}){return <a {...props}>{children}</a>;}` :
-      args.path === "next/navigation" ? `export const usePathname=()=>location.pathname;` :
-      `const user={userId:1,username:"测试管理员",role:"admin"}; export function useAuth(){return {user:location.search.includes("guest") ? null : user,loaded:true,logout:async()=>{}};}`,
+      `export const usePathname=()=>location.pathname; export const useRouter=()=>({push:path=>history.pushState(null,"",path),refresh(){}});`,
     }));
   } }],
 });
@@ -51,6 +55,7 @@ const styles = (await Promise.all(styleFiles.map(readStyles))).join("\n");
 const css = (await postcss([tailwindcss]).process(styles, { from: path.resolve("src/app/globals.css") })).css;
 const title = "第一场团战复盘";
 let status = "published"; let deleted = false; let listFailure = false; let overviewFailure = false; let uploaded = false; let moderationFailure = false;
+let logoutFailure = false;
 let listRequests = 0; let uploadRequests = 0;
 const requests = [];
 const post = () => ({ id: 1, title, content: "从站位到进场时机，一起复盘关键团战。", status, size: 5 * 1024 ** 2, createdAt: "2026-09-16T00:00:00Z", author: { username: "测试成员" }, _count: { likes: 3, comments: 2 } });
@@ -63,6 +68,13 @@ const server = createServer(async (req, res) => {
     const file = path.join("public", url.pathname.slice(1));
     res.writeHead(200, { "Content-Type": "font/woff2" });
     return createReadStream(file).pipe(res);
+  }
+  if (url.pathname === "/api/auth/me") {
+    const guest = new URL(req.headers.referer || "/", "http://localhost").searchParams.has("guest");
+    return json({ user: guest ? null : { userId: 1, username: "测试管理员", role: "admin" } });
+  }
+  if (url.pathname === "/api/auth/logout" && req.method === "POST") {
+    return logoutFailure ? json({ error: "退出测试失败" }, 503) : json({ ok: true });
   }
   if (url.pathname === "/api/admin/stats") return overviewFailure ? json({ error: "概览测试失败" }, 503) : json({ userCount: 20, tournamentCount: 10, activeTournamentCount: 2, heroCount: 130, postCount: 1, hiddenPostCount: 0, videoBytes: 1024, recentPosts: [post()] });
   if (url.pathname === "/api/admin/combat-posts") {
@@ -96,7 +108,12 @@ const base = `http://127.0.0.1:${server.address().port}`;
 let browser;
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.E2E_BROWSER_PATH || undefined });
-  const page = await browser.newPage(); const errors = []; page.on("pageerror", error => errors.push(error.message));
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", error => {
+    console.error(new URL(page.url()).pathname, error.message);
+    errors.push(error.message);
+  });
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     const prefix = width < 768 ? "/m" : "";
@@ -122,6 +139,14 @@ try {
   await page.getByRole("button", { name: "恢复发布" }).click(); await page.getByRole("button", { name: "确认", exact: true }).click(); await page.getByRole("button", { name: "隐藏动态", exact: true }).waitFor();
   await page.getByLabel("搜索动态").fill("不存在"); await page.getByRole("button", { name: "搜索", exact: true }).click(); await page.getByText("没有符合条件的动态。").waitFor();
   overviewFailure = true; await page.goto(`${base}/m/admin`); await page.getByRole("alert").waitFor(); overviewFailure = false; await page.getByRole("button", { name: "刷新概览" }).click(); await page.getByText("20", { exact: true }).waitFor();
+  logoutFailure = true;
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await page.getByRole("alert").filter({ hasText: "退出失败" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/m/admin", "failed logout keeps the operator on the current page");
+  logoutFailure = false;
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await page.waitForURL(url => url.pathname === "/login");
+  assert.equal(requests.filter(path => path === "POST /api/auth/logout").length, 2);
   const before = listRequests; await page.goto(`${base}/m/combat?guest`); await page.getByRole("link", { name: "登录查看动态" }).waitFor(); assert.equal(listRequests, before, "guest must not request protected feed");
   await page.goto(`${base}/m/combat`); await page.getByRole("heading", { name: title }).waitFor();
   assert.equal(await page.getByRole("navigation", { name: "底部导航" }).getByRole("link", { name: "动态" }).getAttribute("aria-current"), "page");
