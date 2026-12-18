@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import bcrypt from "bcryptjs";
 import { PrismaClient } from "@prisma/client";
 import { request } from "playwright";
@@ -131,7 +132,73 @@ async function rejectUnknownFields(client) {
   }
 }
 
-async function exerciseUploadAndRevocation(context, authorId, revoke) {
+async function exerciseImageUploads(client, userId) {
+  const { default: sharp } = await import("sharp");
+  const small = await sharp({ create: { width: 960, height: 540, channels: 3, background: "#287875" } })
+    .withMetadata().png().toBuffer();
+  const png = buffer => ({ name: "fixture.png", mimeType: "image/png", buffer });
+
+  const profile = baseUrl + "/api/me/avatar";
+  assert.equal((await client.post(profile, { multipart: { avatar: png(small), extra: "1" } })).status(), 400);
+  let oldAvatar;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const upload = await client.post(profile, { multipart: { avatar: png(small) } });
+    assert.equal(upload.status(), 200);
+    const { avatar } = await upload.json();
+    assert.match(avatar, /^\d+_\d+\.webp$/);
+    const url = baseUrl + "/api/avatars/" + avatar;
+    const saved = await client.get(url);
+    assert.equal(saved.status(), 200);
+    assert.match(saved.headers()["cache-control"], /no-store/);
+    const info = await sharp(await saved.body()).metadata();
+    assert.equal(info.format, "webp");
+    assert.equal(info.width, 512);
+    assert.equal(info.exif, undefined);
+    if (oldAvatar) {
+      assert.equal((await client.get(oldAvatar)).status(), 404);
+      assert.deepEqual(await readdir(process.env.AVATAR_DIR), [avatar]);
+    }
+    oldAvatar = url;
+  }
+
+  // An uncompressed PNG crosses the middleware cloning threshold without
+  // storing another large binary fixture in the repository.
+  const large = await sharp({ create: { width: 2048, height: 1856, channels: 3, background: "#287875" } })
+    .png({ compressionLevel: 0 }).toBuffer();
+  assert.ok(large.length > 10 * 1024 ** 2 && large.length < 12 * 1024 ** 2);
+  const room = await prisma.tournament.create({
+    data: {
+      code: randomUUID().slice(0, 8), name: "CI image upload", deadline: new Date(Date.now() + 60_000),
+      admins: { create: { userId, role: "owner" } }, matches: { create: { createdById: userId } },
+    },
+    include: { matches: true },
+  });
+  const matchId = room.matches[0].id;
+  try {
+    const url = `${baseUrl}/api/tournaments/${room.id}/matches/${matchId}/screenshots/DATA`;
+    assert.equal((await client.post(url, { multipart: { file: png(small), extra: "1" } })).status(), 400);
+    let previous;
+    for (const bytes of [small, large]) {
+      const upload = await client.post(url, { multipart: { file: png(bytes) } });
+      assert.equal(upload.status(), 200);
+      const row = await prisma.matchScreenshot.findFirstOrThrow({ where: { matchId, type: "DATA" } });
+      assert.equal(row.sha256, createHash("sha256").update(bytes).digest("hex"));
+      const path = join(process.env.MEDIA_STORAGE_DIR, row.storageKey);
+      assert.deepEqual(await readFile(path), bytes);
+      if (previous) await assert.rejects(stat(previous), { code: "ENOENT" });
+      previous = path;
+    }
+    assert.equal((await client.get(url)).status(), 403, "only a site administrator can download raw evidence");
+    assert.equal(await prisma.mediaUploadReservation.count({ where: { userId } }), 0);
+    console.log("Private avatar re-encoding, large screenshot, replacement cleanup and access controls passed.");
+    return [small.length, large.length];
+  } finally {
+    await prisma.internalMatch.delete({ where: { id: matchId } });
+    await prisma.tournament.delete({ where: { id: room.id } });
+  }
+}
+
+async function exerciseUploadAndRevocation(context, authorId, revoke, screenshotSizes) {
   const bytes = await readFile("tools/promotional-video/yanwu-arena-promo-1080p.mp4");
   const url = baseUrl + "/api/combat-posts";
   const title = "CI video " + randomUUID();
@@ -191,7 +258,8 @@ async function exerciseUploadAndRevocation(context, authorId, revoke) {
     assert.equal(await prisma.mediaUploadReservation.count({ where: pending }), 0);
     assert.equal(await prisma.combatPost.count({ where: { authorId } }), 1);
     const usage = await prisma.mediaUploadUsage.findMany({ where: { userId: authorId } });
-    assert.deepEqual(usage.map(entry => Number(entry.bytes)), [bytes.length]);
+    assert.deepEqual(usage.map(entry => Number(entry.bytes)).sort((a, b) => a - b),
+      [...screenshotSizes, bytes.length].sort((a, b) => a - b), "only successful uploads count, including replaced evidence");
     const files = await readdir(process.env.MEDIA_STORAGE_DIR, { recursive: true, withFileTypes: true });
     const videos = files.filter(entry => entry.isFile() && entry.name.endsWith(".mp4"));
     assert.deepEqual(videos.map(entry => entry.name), [row.videoStorageKey.split("/").at(-1)]);
@@ -324,7 +392,8 @@ try {
   const revoke = () => prisma.user.update({ where: { id: fixture.id }, data: { sessionVersion: { increment: 1 } } });
   if (profile.name === "chromium-desktop" && process.env.E2E_ISOLATED_MEDIA === "1") {
     await rejectUnknownFields(context.request);
-    await exerciseUploadAndRevocation(context, fixture.id, revoke);
+    const screenshotSizes = await exerciseImageUploads(context.request, fixture.id);
+    await exerciseUploadAndRevocation(context, fixture.id, revoke, screenshotSizes);
   } else {
     await revoke();
   }
