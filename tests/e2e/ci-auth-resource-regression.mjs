@@ -128,6 +128,12 @@ try {
     browserErrors.push(error.message);
   });
 
+  // The mobile message panel starts this read on first intersection. A
+  // navigation while WebKit is still reading it can look like a CORS failure.
+  const newsRead = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/resources/data" && url.searchParams.get("resource") === "home.official-news";
+  });
   const publicLeaseResponse = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/resources/leases");
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.locator("h1").waitFor();
@@ -136,6 +142,11 @@ try {
   await assert.doesNotReject(async () => {
     await page.getByRole("heading", { name: "演武公告", exact: true }).waitFor();
   });
+  await page.getByRole("heading", { name: "演武公告", exact: true }).scrollIntoViewIfNeeded();
+  const news = await newsRead;
+  assert.equal(news.status(), 200);
+  await news.json();
+  await page.getByText("正在读取资讯…", { exact: true }).waitFor({ state: "hidden" });
   const publicLease = (await (await publicLeaseResponse).json()).lease;
   assert.equal(publicLease.page, "home");
   assert.equal(publicLease.userId, null, "anonymous homepage must receive a public resource lease");
