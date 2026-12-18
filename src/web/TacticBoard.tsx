@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
-import { PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createLayer, createMarker, deleteLayer, deleteMarker, deleteRoute, getTactics, initializeLayer, saveRoute, updateLayer } from "@/features/tactics/client/api";
 import { type TacticColorKey, type TacticPoint } from "@/features/tactics/model";
 import {
@@ -110,7 +110,8 @@ export function TacticBoard() {
     setActiveLayerId(matching[0].layer.id);
   }, [clockSeconds, followClock, layers]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Reset before paint so a new layer never shows or saves the previous draft.
     // A refresh creates new route objects even when the saved route is unchanged.
     // Reset on a layer/revision change, including switches between two empty layers.
     const source = `${tournamentId}:${matchId}:${side}:${activeLayer?.id ?? "none"}:${ownRoute?.id ?? "none"}:${ownRoute?.revision ?? 0}`;
@@ -126,7 +127,7 @@ export function TacticBoard() {
   }, [activeLayer?.id, activeLayer?.startTime, activeLayer?.endTime]);
 
   function replaceDraft(next: TacticPoint[]) { draftRef.current = next; setDraft(next); }
-  function pushDraft(next: TacticPoint[]) { setHistory((items) => [...items.slice(-49), draftRef.current]); replaceDraft(next); setFuture([]); }
+  function pushDraft(next: TacticPoint[]) { const before = draftRef.current; setHistory((items) => [...items.slice(-49), before]); replaceDraft(next); setFuture([]); }
   function undo() {
     const previous = history.at(-1);
     if (!previous) return;

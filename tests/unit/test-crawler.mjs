@@ -103,7 +103,7 @@ function crawlerFixture({ layout = "standard", namedFallback = false, configured
     }).outputText;
     function localRequire(specifier) {
       if (Object.hasOwn(stubs, specifier)) return stubs[specifier];
-      if (["crypto", "cheerio", "iconv-lite"].includes(specifier)) return nativeRequire(specifier);
+      if (["crypto", "parse5", "iconv-lite"].includes(specifier)) return nativeRequire(specifier);
       if (["@/features/heroes/model", "@/features/heroes/server/sync", "@/lib/anti-bot", "@/lib/http-response"].includes(specifier)) {
         return load(`src/${specifier.slice(2)}.ts`);
       }
@@ -119,6 +119,7 @@ function crawlerFixture({ layout = "standard", namedFallback = false, configured
   const monitor = load("src/features/monitor/index.ts");
   return {
     upstream, rows, requests, catalogRequests, writes,
+    parseSkills: sync.parseSkills,
     sync: () => sync.syncHeroes(),
     async cycle() {
       requests.length = 0;
@@ -130,6 +131,15 @@ function crawlerFixture({ layout = "standard", namedFallback = false, configured
     },
   };
 }
+
+test("HTML5 parsing handles nested markup, CSS class tokens, entities and absent costs", () => {
+  const { parseSkills } = crawlerFixture();
+  const item = '<li class="selected show-list"><div class="skill-name title"><b>星<i>芒</i></b>' +
+    '<span>冷却值： 5秒</span></div><p class="skill-desc">冲刺<em>两</em>次 &amp; 返回</p></li>';
+  const skills = parseSkills('<div class="unrelated-skill-show">' + item + '</div><ul class="skill-show">' + item.repeat(3) + '</ul>');
+  assert.equal(skills.length, 3);
+  assert.deepEqual(skills[0], { name: "星芒", cd: "5秒", cost: "", desc: "冲刺两次 & 返回" });
+});
 
 for (const layout of ["standard", "preview", "redesigned"]) {
   test(`unchanged ${layout} pages do not start another full crawl after sync`, async () => {

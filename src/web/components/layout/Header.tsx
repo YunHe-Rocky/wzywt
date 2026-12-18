@@ -3,14 +3,18 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
-import { useAuth } from "@/features/auth/client";
+import { useToast } from "@/web/components/ui/Toast";
+import { useAuth, useLogout } from "@/features/auth/client";
 import { getCurrentUser } from "@/features/auth/client/api";
 import { protectedPageLoginRedirect } from "@/features/auth/redirect";
 import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
 import { DeleteAccountModal } from "@/web/components/auth/DeleteAccountModal";
+import dynamic from "next/dynamic";
 import { SecurityQuestionModal } from "@/web/components/auth/SecurityQuestionModal";
 import { UserAvatar } from "@/web/components/ui/UserAvatar";
 import { mainSections, QuickNavigation } from "./QuickNavigation";
+
+const RecoverySettings = dynamic(() => import("@/web/components/auth/RecoverySettings").then(mod => mod.RecoverySettings));
 
 function loginAddress() {
   return protectedPageLoginRedirect(window.location.pathname + window.location.search + window.location.hash);
@@ -39,9 +43,11 @@ export function Header() {
   const prefix = /^\/m(?:\/|$)/.test(pathname) ? "/m" : "";
   const basePath = pathname.slice(prefix.length) || "/";
   const home = prefix || "/";
-  const { user, loaded, logout } = useAuth();
+  const { user, loaded, error, retry } = useAuth();
+  const logout = useLogout();
+  const { error: notify } = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [dialog, setDialog] = useState<"password" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"password" | "recovery" | "delete" | null>(null);
   const [securityQuestion, setSecurityQuestion] = useState("");
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -65,15 +71,15 @@ export function Header() {
 
   useEffect(() => {
     if (!user || dialog !== "password") return;
-    let active = true;
-    setSecurityQuestion("");
-    getCurrentUser().then(({ data }) => {
-      if (active) setSecurityQuestion(data.user?.securityQuestion || "");
-    }).catch(() => undefined);
-    return () => { active = false; };
+    const controller = new AbortController();
+    setSecurityQuestion("正在读取问题…");
+    getCurrentUser(controller.signal).then(({ data }) => {
+      if (!controller.signal.aborted) setSecurityQuestion(data.user?.securityQuestion || "请先在用户菜单中设置安全问题");
+    }).catch(() => { if (!controller.signal.aborted) setSecurityQuestion("读取失败，请重新打开窗口"); });
+    return () => controller.abort();
   }, [user, dialog]);
 
-  function openDialog(next: "password" | "delete") {
+  function openDialog(next: "password" | "recovery" | "delete") {
     setMenuOpen(false);
     setDialog(next);
   }
@@ -86,7 +92,7 @@ export function Header() {
   return <>
     <header className="edition-header">
       <div className="edition-masthead">
-        <Link href={home} className="header-brand-link edition-brand" aria-label="王者演武堂首页">
+        <Link prefetch={false} href={home} className="header-brand-link edition-brand" aria-label="王者演武堂首页">
           <span className="edition-seal" aria-hidden="true" />
           <span>王者演武堂</span>
         </Link>
@@ -94,7 +100,7 @@ export function Header() {
           {mainSections.map(({ path, label }) => {
             const selected = path === "/" ? basePath === "/" : basePath === path || basePath.startsWith(path + "/");
             return <Link key={path} href={path === "/" ? home : prefix + path}
-              prefetch={path === "/me" || path === "/combat" ? false : undefined}
+              prefetch={false}
               aria-current={selected ? "page" : undefined}>{path === "/" ? "首页" : label}</Link>;
           })}
         </nav>
@@ -112,18 +118,21 @@ export function Header() {
                 </button>
                 {menuOpen && <div className="edition-menu" id="header-user-menu" aria-label="用户操作">
                   <strong>{user.username}</strong>
-                  <Link href={prefix + "/me"}>我的档案</Link>
-                  <Link href={prefix + "/combat"}>演武动态</Link>
-                  {user.role === "admin" && <Link href={prefix + "/admin"}>后台管理</Link>}
+                  <Link prefetch={false} href={prefix + "/me"}>我的档案</Link>
+                  <Link prefetch={false} href={prefix + "/combat"}>演武动态</Link>
+                  {user.role === "admin" && <Link prefetch={false} href={prefix + "/admin"}>后台管理</Link>}
                   <button type="button" onClick={() => openDialog("password")}>修改密码</button>
+                  <button type="button" onClick={() => openDialog("recovery")}>设置安全问题</button>
                   {user.role !== "admin" && <button type="button" onClick={() => openDialog("delete")}>注销账户</button>}
-                  <button type="button" onClick={() => { setMenuOpen(false); void logout(); }}>退出登录</button>
+                  <button type="button" onClick={() => { setMenuOpen(false); void logout().catch(() => notify("退出失败，请重试")); }}>退出登录</button>
                 </div>}
               </div>
             : <LoginLink pathname={pathname} />)}
         </div>
       </div>
     </header>
+    {error && <p role="alert" className="session-warning">{error}<button type="button" onClick={retry}>重新连接</button></p>}
+    {user && dialog === "recovery" && <RecoverySettings onClose={closeDialog} />}
     <SecurityQuestionModal question={securityQuestion} open={dialog === "password"} onClose={closeDialog} />
     <DeleteAccountModal open={dialog === "delete"} onClose={closeDialog} />
   </>;

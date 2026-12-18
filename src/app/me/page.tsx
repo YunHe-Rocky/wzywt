@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/features/auth/client";
 import { protectedPageLoginRedirect } from "@/features/auth/redirect";
+import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
 import { RolePreferenceEditor } from "@/web/components/me/RolePreferenceEditor";
 import { AvatarUpload } from "@/web/components/me/AvatarUpload";
 import { GameProfileEditor } from "@/web/components/me/GameProfileEditor";
@@ -41,19 +42,23 @@ export default function MePage() {
     <div className="page-shell page-shell--wide player-dossier">
       <header className="dossier-heading">
         <h1>个人空间</h1>
-        <nav aria-label="档案目录"><a href="#game-identity">游戏身份</a><a href="#player-roles">分路与英雄</a></nav>
+        <nav aria-label="档案目录">
+          <a href="#game-identity"><ArenaIcon name="user" width={16} height={16} />游戏身份</a>
+          <a href="#player-roles"><ArenaIcon name="crest" width={16} height={16} />分路与英雄</a>
+        </nav>
       </header>
       <div className="dossier-spread">
         <aside className="dossier-identity" aria-label="选手档案">
-          <p>选手档案</p>
-          <AvatarUpload avatar={avatar} username={user.username} size={96} onUpdated={setAvatar} />
-          <h2>{user.username}</h2>
-          <dl><dt>选手编号</dt><dd>#{user.userId}</dd></dl>
-        </aside>
-        <div className="dossier-sections">
+          <div className="dossier-player">
+            <AvatarUpload avatar={avatar} username={user.username} size={72} onUpdated={setAvatar} />
+            <div>
+              <h2>{user.username}</h2>
+              <dl><dt>选手编号</dt><dd>#{user.userId}</dd></dl>
+            </div>
+          </div>
           <GameProfileEditor gameNickname={user.gameNickname} gameId={user.gameId} />
-          <RolePreferenceEditor />
-        </div>
+        </aside>
+        <RolePreferenceEditor />
       </div>
     </div>
   );

@@ -206,7 +206,27 @@ async function testLeaseBudgets(): Promise<void> {
   scheduler.close();
 }
 
+async function testReadIsolationDuringRelease(): Promise<void> {
+  const pending = deferred<{ data: string; version: string }>();
+  let now = 0;
+  const scheduler = new ResourceScheduler({ autoSweep: false, now: () => now, leaseTtlMs: 30 });
+  scheduler.registerResource({ name: "private", scope: "user", maxAgeMs: 100, idleTtlMs: 10, loader: () => pending.promise });
+  scheduler.registerPage({ name: "private", requiresAuth: true, resources: [{ name: "private", mode: "deferred" }] });
+  const { lease } = await scheduler.acquirePage("private", 1);
+  const reading = scheduler.getResource(lease.id, "private", { userId: 1 });
+  assert.equal(scheduler.releaseUserLeases(1), 1);
+  pending.resolve({ data: "private", version: "1" });
+  await assert.rejects(reading, (error) => error instanceof ResourceSchedulerError && error.code === "LEASE_NOT_FOUND");
+  const next = await scheduler.acquirePage("private", 2);
+  now = 30;
+  await assert.rejects(scheduler.getResource(next.lease.id, "private", { userId: 2 }),
+    (error) => error instanceof ResourceSchedulerError && error.code === "LEASE_NOT_FOUND");
+  assert.equal((await scheduler.sweep(true)).remainingEntries, 0);
+  scheduler.close();
+}
+
 async function main(): Promise<void> {
+  await testReadIsolationDuringRelease();
   await testSingleFlightAndLifecycle();
   await testLeaseRenewalAndExpiry();
   await testUserIsolationAndAccessControl();

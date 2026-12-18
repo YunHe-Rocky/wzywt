@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ afterEach(() => {
   for (const root of fixtures.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture({ failure, emptyDump = false, version = "2.30.1", running = "mysql\nredis\nweb\ncron\n", containerStates, psFormat = "array", invalidSecret = false, entryFailure = false, storageMode, daemonMiB = 8192, oldLimits = false, environment = {}, runningMysqlDatabase } = {}) {
+function fixture({ failure, targetObjects = 0, emptyDump = false, version = "2.30.1", running = "mysql\nredis\nweb\ncron\n", containerStates, psFormat = "array", invalidSecret = false, entryFailure = false, storageMode, daemonMiB = 8192, oldLimits = false, environment = {}, runningMysqlDatabase } = {}) {
   const root = mkdtempSync(join(tmpdir(), "wzywt compose test "));
   fixtures.push(root);
   copyFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../.env.example"), join(root, ".env.example"));
@@ -84,6 +84,8 @@ function fixture({ failure, emptyDump = false, version = "2.30.1", running = "my
       const identified = states.map(row => ({ ID: row.Service, ...row }));
       return psFormat === "ndjson" ? identified.map((row) => JSON.stringify(row)).join("\n") : JSON.stringify(identified);
     }
+    if (command.some(arg => arg.includes("information_schema.routines"))) return String(targetObjects) + "\n";
+    if (command.some(arg => arg.includes("_prisma_migrations"))) return "3\n";
     if (options.outputFile) {
       const dumping = command.some(value => value.includes("mysqldump"));
       let payload = "successful backup payload\n";
@@ -221,6 +223,79 @@ test("the documented smaller fresh-deployment profile fits 4 GiB without removin
   assert.ok(!commands(f.calls).some(command => /^(build|up|stop|run) /.test(command)));
 });
 
+test("import preview uses read-only mounts, apply backs up and resumes only original writers", async () => {
+  const f = fixture({ running: "mysql\nredis\nweb\n" });
+  mkdirSync(join(f.root, "legacy"));
+  await f.manage("import-local", "--from", "legacy");
+  const preview = commands(f.calls);
+  assert.ok(preview.some(command => command.includes(":/import/media:ro") && command.endsWith("--dry-run")));
+  assert.ok(!preview.some(command => command.startsWith("stop ")));
+  f.calls.length = 0;
+  await f.manage("import-local", "--from", "legacy", "--apply");
+  const actions = commands(f.calls);
+  const stop = actions.indexOf("stop web");
+  const backup = actions.findIndex(command => command.includes("hero") && command.includes("tar"));
+  const apply = actions.findIndex(command => command.endsWith("import-local.mjs --apply"));
+  assert.ok(stop > 0 && stop < backup && backup < apply);
+  const verify = actions.findIndex(command => command.endsWith("docker/verify-media.mjs"));
+  assert.ok(verify > apply);
+  assert.ok(actions.indexOf(resumeCommand + " web") > verify);
+  assert.ok(!actions.includes("run --rm --no-deps migrate"));
+});
+
+test("trusted SQL is streamed after backup only to a fresh, stopped container target", async () => {
+  const args = ["import-local", "--from", "legacy", "--database", "native dump.sql"];
+  const setup = options => {
+    const f = fixture(options);
+    mkdirSync(join(f.root, "legacy"));
+    writeFileSync(join(f.root, "native dump.sql"), "-- MySQL dump 10.13\n-- Dump completed on 2026-01-01 01:02:03\n");
+    return f;
+  };
+  const busy = setup({});
+  await assert.rejects(busy.manage(...args, "--apply"), /writers to be stopped/);
+  const running = "mysql\nredis\n";
+  const occupied = setup({ running, targetObjects: 1 });
+  await assert.rejects(occupied.manage(...args, "--apply"), /not empty/);
+  assert.ok(!occupied.calls.some(call => call.options.inputFile || call.options.outputFile));
+
+  const f = setup({ running });
+  await f.manage(...args);
+  assert.ok(!f.calls.some(call => call.options.inputFile || call.options.outputFile));
+  f.calls.length = 0;
+  await f.manage(...args, "--apply");
+  const restore = f.calls.findIndex(call => call.options.inputFile);
+  const steps = commands(f.calls);
+  assert.ok(restore > steps.findIndex(step => step.includes("mysqldump")));
+  assert.ok(steps.findIndex(step => step.endsWith("import-local.mjs --apply")) > restore);
+  assert.equal(f.calls[restore].options.inputFile, join(f.root, "native dump.sql"));
+  assert.ok(steps[restore].includes("--binary-mode") && !steps[restore].includes("native dump.sql"));
+  assert.ok(!steps.some(step => step.startsWith("up ")));
+  const interrupted = setup({ running, failure: cmd => cmd.some(s => s.includes("--binary-mode")) });
+  await assert.rejects(interrupted.manage(...args, "--apply"), /Writers remain stopped/);
+  assert.ok(!commands(interrupted.calls).some(step => step.endsWith("import-local.mjs --apply")));
+});
+
+test("a broken media reference prevents resuming both imported and upgraded stacks", async () => {
+  for (const args of [["up", "--verify-media"], ["update", "--verify-media"], ["import-local", "--from", "legacy", "--apply"]]) {
+    const f = fixture({ failure: cmd => cmd.includes("docker/verify-media.mjs") });
+    mkdirSync(join(f.root, "legacy"));
+    await assert.rejects(f.manage(...args), /Writers remain stopped|Deployment stopped/);
+    const calls = commands(f.calls);
+    const verify = calls.findIndex(line => line.endsWith("docker/verify-media.mjs"));
+    assert.ok(verify > calls.indexOf("stop web cron"));
+    if (args[0] !== "import-local") assert.ok(verify > calls.indexOf("run --rm --no-deps migrate"));
+    assert.ok(!calls.some(line => line.startsWith("up ") && line.includes("web")));
+  }
+});
+
+test("interrupted import retains backup and does not restart writers", async () => {
+  const f = fixture({ failure: cmd => cmd.includes("--apply") });
+  mkdirSync(join(f.root, "legacy"));
+  await assert.rejects(f.manage("import-local", "--from", "legacy", "--apply"), /Writers remain stopped/);
+  assert.equal(JSON.parse(readFileSync(manifest(f.root), "utf8")).complete, true);
+  assert.ok(!commands(f.calls).some(command => command.startsWith("up ")));
+});
+
 test("update gates migration on completed SQL and media backups, then waits for app health", async () => {
   const f = fixture();
   await f.manage("update");
@@ -325,6 +400,51 @@ test("backup resumes existing containers without rebuilding or migrating", async
   assert.equal(calls.at(-1), `${resumeCommand} web cron`);
   assert.ok(!calls.some((command) => command.startsWith("build ") || command.endsWith(" migrate")));
   assert.equal(readdirSync(join(f.root, "data/docker-backups/custom backups")).length, 1);
+});
+
+test("local backup reuse compares fresh exports, leaves SQL independent and refuses corrupted history", async () => {
+  const f = fixture();
+  writeConfig(join(f.root, ".env"), { COMPOSE_BACKUP_REUSE: "hardlink" });
+  const runBackup = async () => {
+    await f.manage("backup");
+    const path = f.logs.filter(line => line.startsWith("[compose] Backup completed: ")).at(-1).slice("[compose] Backup completed: ".length);
+    return { path, manifest: JSON.parse(readFileSync(join(path, "manifest.json"), "utf8")) };
+  };
+  const first = await runBackup();
+  const media = join(first.path, "media.tar.gz");
+  const art = join(first.path, "hero-assets.tar.gz");
+  assert.equal(first.manifest.archives["media.tar.gz"].method, "independent");
+  assert.equal(first.manifest.archives["media.tar.gz"].sha256, fileDigest(media));
+  chmodSync(art, 0o600);
+  writeFileSync(art, Buffer.alloc(statSync(art).size, 97));
+  chmodSync(art, 0o400);
+  const second = await runBackup();
+  assert.equal(second.manifest.archives["media.tar.gz"].method, "hardlink");
+  assert.equal(statSync(media).nlink, 2);
+  assert.equal(statSync(join(second.path, "database.sql")).nlink, 1);
+  assert.equal(second.manifest.archives["hero-assets.tar.gz"].method, "independent");
+  assert.notEqual(fileDigest(art), fileDigest(join(second.path, "hero-assets.tar.gz")));
+  assert.ok(!readdirSync(second.path).some(name => name.endsWith(".partial")));
+});
+
+test("reflink backup falls back to an ordinary copy on unsupported filesystems", async () => {
+  const f = fixture();
+  writeConfig(join(f.root, ".env"), { COMPOSE_BACKUP_REUSE: "reflink" });
+  await f.manage("backup");
+  await f.manage("backup");
+  const root = join(f.root, "data/docker-backups");
+  assert.equal(readdirSync(root).length, 2);
+  for (const backup of readdirSync(root)) {
+    assert.equal(statSync(join(root, backup, "media.tar.gz")).nlink, 1);
+    assert.equal(readFileSync(join(root, backup, "media.tar.gz"), "utf8"), "successful backup payload\n");
+  }
+});
+
+test("unknown backup modes fail before stopping writers", async () => {
+  const f = fixture();
+  writeConfig(join(f.root, ".env"), { COMPOSE_BACKUP_REUSE: "always" });
+  await assert.rejects(f.manage("update"), /COMPOSE_BACKUP_REUSE/);
+  assert.ok(!commands(f.calls).some(command => command.startsWith("stop ")));
 });
 
 test("config backup directory applies to updates and backups; CLI takes precedence", async () => {

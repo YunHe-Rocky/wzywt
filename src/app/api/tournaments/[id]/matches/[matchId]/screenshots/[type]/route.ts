@@ -1,4 +1,4 @@
-import { withRequestCapacity } from "@/lib/request-capacity";
+import { withUploadCapacity } from "@/lib/request-capacity";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -24,7 +24,9 @@ async function handlePOST(request: NextRequest, context: Context) {
     const authorization = await authorizeMatchScreenshotUpload(ids.tournamentId, ids.matchId);
     const form = await readFormDataRequest(request, MAX_MATCH_SCREENSHOT_SIZE + 1024 * 1024);
     const file = form.get("file");
-    if (!(file instanceof File)) throw new ServiceError("VALIDATION_ERROR", "请选择截图文件");
+    if (!(file instanceof File) || Array.from(form.keys()).length !== 1) {
+      throw new ServiceError("VALIDATION_ERROR", "请仅上传一个 file 截图文件");
+    }
     return NextResponse.json({ screenshot: await uploadMatchScreenshot(authorization, ids.type, file) });
   } catch (error) {
     return apiErrorResponse(error);
@@ -49,5 +51,5 @@ async function handleGET(_request: NextRequest, context: Context) {
   }
 }
 
-export const POST = withRequestCapacity(handlePOST);
-export const GET = withRequestCapacity(handleGET);
+export const POST = withUploadCapacity(handlePOST);
+export const GET = withUploadCapacity(handleGET);

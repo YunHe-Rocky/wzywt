@@ -1,3 +1,15 @@
+import { formatRoomInvite } from "@/features/tournaments/model";
+
+const localHostnames = new Set(["localhost", "0.0.0.0", "[::1]", "[::]"]);
+
+export function copyRoomInvite(room: { id: number; name: string; code: string }): Promise<void> {
+  const url = new URL(`/tournaments/${room.id}`, window.location.origin);
+  // A teammate opening a loopback URL would reach their own device.
+  const host = url.hostname.replace(/\.$/, "");
+  const localOnly = localHostnames.has(host) || host.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(host);
+  return copyText(formatRoomInvite(room.name, room.code, localOnly ? undefined : url.href));
+}
+
 /** Clipboard API requires a secure context; LAN HTTP uses the selection fallback. */
 export async function copyText(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) {

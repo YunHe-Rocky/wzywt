@@ -19,7 +19,7 @@ async function bootstrap(): Promise<void> {
   // Decide before loading env files or importing modules that construct clients.
   Object.assign(process.env, { NODE_ENV: mode });
   const { startCronWorker } = await import("@/features/cron/worker");
-  worker = startCronWorker();
+  worker = await startCronWorker();
 }
 
 async function shutdown(signal: NodeJS.Signals): Promise<void> {

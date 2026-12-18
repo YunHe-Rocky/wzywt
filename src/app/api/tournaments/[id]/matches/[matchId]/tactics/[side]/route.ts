@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isMatchSide } from "@/features/matches/model";
 import { createTacticLayer, getTacticRoom, initializeOwnTacticLayer } from "@/features/tactics/server/service";
 import { apiErrorResponse } from "@/lib/api-errors";
-import { parseRouteId, readJsonRequest } from "@/lib/request-validation";
+import { parseRouteId, readJsonObject } from "@/lib/request-validation";
 import { ServiceError } from "@/lib/service-error";
 
 type Context = { params: Promise<{ id: string; matchId: string; side: string }> };
@@ -28,8 +28,11 @@ async function handleGET(_request: NextRequest, context: Context) {
 async function handlePOST(request: NextRequest, context: Context) {
   try {
     const ids = await parseContext(context);
-    const input = await readJsonRequest(request);
-    const layer = typeof input === "object" && input !== null && "action" in input && input.action === "initialize"
+    const input = await readJsonObject(request, ["action", "name", "description", "startTime", "endTime"], 8192);
+    if ("action" in input && (input.action !== "initialize" || Object.keys(input).length !== 1)) {
+      throw new ServiceError("VALIDATION_ERROR", "初始化图层只能单独提交 initialize 操作");
+    }
+    const layer = input.action === "initialize"
       ? await initializeOwnTacticLayer(ids.tournamentId, ids.matchId, ids.side)
       : await createTacticLayer(ids.tournamentId, ids.matchId, ids.side, input);
     return NextResponse.json({ layer }, { status: 201 });

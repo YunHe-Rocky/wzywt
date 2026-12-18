@@ -95,7 +95,7 @@ function loadLocal(filename: string): Record<string, unknown> {
   if (!existsSync(filename)) filename = existsSync(`${filename}.ts`) ? `${filename}.ts` : resolve(filename, "index.ts");
   if (statSync(filename).isDirectory()) filename = resolve(filename, "index.ts");
   if (filename === resolve(root, "src/lib/db.ts")) return { prisma };
-  if (filename === resolve(root, "src/lib/auth.ts")) return { requireAuth: async () => actor };
+  if (filename === resolve(root, "src/lib/auth.ts")) return { requireAuth: async () => actor, AuthError: class AuthError extends Error {} };
   const cached = cache.get(filename);
   if (cached) return cached;
   const loaded = { exports: {} as Record<string, unknown> };
@@ -115,7 +115,11 @@ const records = loadLocal(resolve(root, "src/features/matches/server/records.ts"
 async function verifyMatchConfirmationAndSubmission() {
   const { MATCH_SCREENSHOT_TYPES, MATCH_STAT_FIELDS } = loadLocal(resolve(root, "src/features/matches/model.ts")) as typeof import("../../src/features/matches/model");
   const stats = Object.fromEntries(MATCH_STAT_FIELDS.map(field => [field, 0]));
-  const input = { expectedMatchUpdatedAt: timestamp.toISOString(), players: players.map(player => ({ ...player, heroId: null, stats })) };
+  const input = {
+    expectedMatchUpdatedAt: timestamp.toISOString(),
+    players: players.map(({ id, memberId, isGuest, gameNickname, heroName, roleType, score }) =>
+      ({ id, memberId, isGuest, gameNickname, heroName, roleType, score, heroId: null, stats })),
+  };
   const match = {
     ...fixture(), screenshots: [] as { type: string }[], recognitions: [] as { status: string; evidenceRevision: number }[],
     consistencyStatus: "PENDING", status: "DRAFT",
@@ -147,6 +151,11 @@ async function verifyMatchConfirmationAndSubmission() {
     actor.role = "admin";
     status = "DRAFT";
     const confirm = () => records.confirmMatchPlayers(30, 20, input);
+    for (const extra of [{ ...players[0], stats }, { side: "blue" }, { stats: { ...stats, hidden: 3 } }, { heroName: "长".repeat(65) }]) {
+      const invalid = { ...input, players: [{ ...input.players[0], ...extra }, ...input.players.slice(1)] };
+      await assert.rejects(() => records.confirmMatchPlayers(30, 20, invalid), { code: "VALIDATION_ERROR" });
+    }
+    assert.deepEqual([playerWrites, statWrites], [0, 0]);
     await assert.rejects(confirm, /完整的六类/, "manual entry before upload must leave the draft open");
     assert.equal(match.status, "DRAFT");
     match.screenshots = MATCH_SCREENSHOT_TYPES.map(type => ({ type }));
@@ -198,7 +207,16 @@ async function main() {
   assert.equal((await tactics.initializeOwnTacticLayer(30, 20, "red") as { id: number }).id, 51, "concurrent initialization returns the already-created base layer");
   assert.equal(layerWrites, 2);
   const tacticRoute = loadLocal(resolve(root, "src/app/api/tournaments/[id]/matches/[matchId]/tactics/[side]/route.ts")) as Service;
-  const initializedResponse = await tacticRoute.POST(new Request("http://localhost/api/tactics/red", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "initialize", name: "cannot override base name" }) }), { params: Promise.resolve({ id: "30", matchId: "20", side: "red" }) }) as Response;
+  const initialize = async (data: unknown) => await tacticRoute.POST(new Request("http://localhost/api/tactics/red", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data),
+  }), { params: Promise.resolve({ id: "30", matchId: "20", side: "red" }) }) as Response;
+  for (const invalid of [{ action: "initialize", name: "cannot override base name" }, { action: ["initialize"] }, { name: "test", ownerId: 99 }]) {
+    const denied = await initialize(invalid);
+    assert.equal(denied.status, 400);
+    assert.equal((await denied.json()).code, "VALIDATION_ERROR");
+  }
+  assert.equal(layerWrites, 2, "malformed initialization and ownership fields must not write");
+  const initializedResponse = await initialize({ action: "initialize" });
   assert.equal(initializedResponse.status, 201, "POST initialization is available to ordinary own-team members");
   assert.equal((await initializedResponse.json()).layer.name, "基础图层");
   assert.equal(layerWrites, 2);

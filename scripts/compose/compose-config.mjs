@@ -6,7 +6,8 @@ import { resolveServices } from "./compose-services.mjs";
 import { resolveStorage } from "./compose-storage.mjs";
 
 export const emptyComposeEnvFile = devNull;
-const interpolationKeys = ["COMPOSE_PROJECT_NAME", "APP_RELEASE_ID", "NODE_IMAGE", "MYSQL_IMAGE", "REDIS_IMAGE", "BIND_ADDRESS", "PORT", "OSS_DATA_PATH"];
+const interpolationKeys = ["COMPOSE_PROJECT_NAME", "APP_RELEASE_ID", "NODE_IMAGE", "MYSQL_IMAGE", "REDIS_IMAGE", "BIND_ADDRESS", "PORT", "OSS_DATA_PATH",
+  "WZYWT_YUNAXIS_RUN_DIR", "WZYWT_YUNAXIS_TOKEN_FILE", "WZYWT_YUNAXIS_SDK_DIR", "WZYWT_YUNAXIS_PROJECT"];
 const deploymentKey = /^(?:COMPOSE_|WZYWT_|MYSQL_|REDIS_|OCR_|MATCH_OCR_|SESSION_|MEDIA_|STORAGE_|OSS_|RESOURCE_|SPLIT_WORKER_|COMBAT_VIDEO_|WEB_|CRON_|MIGRATE_|DEPLOY_|APP_|HEALTH_|SEED_)/i;
 const deploymentNames = new Set(["DATABASE_URL", "PUBLIC_ORIGIN", "TRUSTED_PROXY_CIDRS", "BIND_ADDRESS", "PORT", "HOST", "NODE_ENV", "NODE_IMAGE", "MEDIA_STORAGE_DIR", "AVATAR_DIR", "TZ"]);
 
@@ -84,7 +85,8 @@ export function parseComposeEnvironment(content, declared) {
 /** Windows Compose treats '-' as a filename. Keep the workaround in production
  * transport, using a private per-call temporary file that is removed on exit. */
 export function withComposeInput(args, options, run, { platform = process.platform, temporaryRoot = tmpdir() } = {}) {
-  if (platform !== "win32" || options.input === undefined
+  // SQL import uses stdin for the dump on every platform.
+  if ((platform !== "win32" && !options.inputFile) || options.input === undefined
     || !args.some((value, index) => value === "-f" && args[index + 1] === "-")) return run(args, options);
   const directory = mkdtempSync(join(temporaryRoot, "wzywt-compose-"));
   const file = join(directory, "runtime.json");

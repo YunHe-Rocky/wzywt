@@ -1,4 +1,7 @@
-import { Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import { PermissionError } from "@/lib/permissions";
+import { ServiceError } from "@/lib/service-error";
+import { requireRoomAdmin, roomTransaction } from "./access";
 import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import {
@@ -12,39 +15,25 @@ export { TOURNAMENT_CAPACITY } from "@/features/tournaments/model";
 
 type TournamentDatabase = Prisma.TransactionClient | typeof prisma;
 
-type CapacityErrorCode =
-  | "TOURNAMENT_NOT_FOUND"
-  | "TOURNAMENT_CLOSED"
-  | "TOURNAMENT_FULL"
-  | "PLAYER_EXISTS"
-  | "APPLICATION_NOT_FOUND";
-
-export class TournamentCapacityError extends Error {
-  constructor(
-    readonly code: CapacityErrorCode,
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-    this.name = "TournamentCapacityError";
-  }
-}
-
-async function assertCanAddPlayer(
+export async function assertCanAddPlayer(
   tx: Prisma.TransactionClient,
   tournamentId: number,
   userId?: number,
+  code?: string,
 ): Promise<number> {
   const tournament = await tx.tournament.findUnique({
     where: { id: tournamentId },
-    select: { status: true, deadline: true, splitResult: true },
+    select: { status: true, deadline: true, splitResult: true, isPublic: true, code: true },
   });
   if (!tournament) {
-    throw new TournamentCapacityError("TOURNAMENT_NOT_FOUND", "赛事不存在", 404);
+    throw new ServiceError("NOT_FOUND", "赛事不存在");
+  }
+  if (userId !== undefined && !tournament.isPublic && (!code || code.toLowerCase() !== tournament.code.toLowerCase())) {
+    throw new PermissionError();
   }
   const status = effectiveTournamentStatus(tournament.status, tournament.splitResult !== null);
   if (!isTournamentRegistrationWindowOpen(status, tournament.deadline)) {
-    throw new TournamentCapacityError("TOURNAMENT_CLOSED", "赛事已截止报名", 400);
+    throw new ServiceError("VALIDATION_ERROR", "赛事已截止报名");
   }
 
   if (userId !== undefined) {
@@ -53,7 +42,7 @@ async function assertCanAddPlayer(
       select: { id: true },
     });
     if (existing) {
-      throw new TournamentCapacityError("PLAYER_EXISTS", "你已在赛事中", 409);
+      throw new ServiceError("CONFLICT", "你已在赛事中");
     }
   }
 
@@ -61,7 +50,7 @@ async function assertCanAddPlayer(
     where: { tournamentId, isSpectator: false },
   });
   if (playerCount >= TOURNAMENT_CAPACITY) {
-    throw new TournamentCapacityError("TOURNAMENT_FULL", "赛事已满员，报名自动截止", 409);
+    throw new ServiceError("CONFLICT", "赛事已满员，报名自动截止");
   }
   return playerCount;
 }
@@ -78,30 +67,13 @@ async function lockWhenFull(
   });
 }
 
-async function runSerializable<T>(
-  operation: (tx: Prisma.TransactionClient) => Promise<T>,
-): Promise<T> {
-  const maxAttempts = 3;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await prisma.$transaction(operation, {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-      });
-    } catch (error) {
-      const retryable = error instanceof Prisma.PrismaClientKnownRequestError
-        && error.code === "P2034";
-      if (!retryable || attempt === maxAttempts) throw error;
-    }
-  }
-  throw new Error("unreachable");
-}
-
 export async function addRegisteredTournamentPlayer(
   tournamentId: number,
   userId: number,
+  code?: string,
 ) {
-  return runSerializable(async (tx) => {
-    const playerCount = await assertCanAddPlayer(tx, tournamentId, userId);
+  return roomTransaction(async (tx) => {
+    const playerCount = await assertCanAddPlayer(tx, tournamentId, userId, code);
     const player = await tx.tournamentPlayer.create({
       data: { tournamentId, userId, isSpectator: false },
       include: { user: { select: { id: true, username: true } } },
@@ -112,17 +84,19 @@ export async function addRegisteredTournamentPlayer(
 }
 
 interface AddTemporaryPlayerInput {
+  actorId: number;
   tournamentId: number;
   tempName?: string | null;
   applicationId?: number;
 }
 
 export async function addTemporaryTournamentPlayer({
-  tournamentId,
+  actorId, tournamentId,
   tempName,
   applicationId,
 }: AddTemporaryPlayerInput) {
-  return runSerializable(async (tx) => {
+  return roomTransaction(async (tx) => {
+    await requireRoomAdmin(tx, tournamentId, actorId);
     let displayName = tempName?.trim() || null;
     if (applicationId !== undefined) {
       const application = await tx.tempPlayerApplication.findFirst({
@@ -130,7 +104,7 @@ export async function addTemporaryTournamentPlayer({
         select: { tempName: true },
       });
       if (!application) {
-        throw new TournamentCapacityError("APPLICATION_NOT_FOUND", "申请不存在或已处理", 404);
+        throw new ServiceError("NOT_FOUND", "申请不存在或已处理");
       }
       displayName = application.tempName?.trim() || displayName;
     }
@@ -155,7 +129,7 @@ export async function addTemporaryTournamentPlayer({
     });
     if (applicationId !== undefined) {
       await tx.tempPlayerApplication.update({
-        where: { id: applicationId },
+        where: { id: applicationId, tournamentId, status: "pending" },
         data: { status: "approved" },
       });
     }

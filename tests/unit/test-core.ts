@@ -91,6 +91,10 @@ assert.equal(
   "/api/changelog?slug=v4-0-0-%E7%8E%8B%E8%80%85%E6%BC%94%E6%AD%A6%E5%A0%82%E4%B8%8A%E7%BA%BF",
 );
 assert.throws(
+  () => normalizeAnnouncementDraft({ version: "1", title: "主题", content: "字".repeat(21_846) }),
+  /UTF-8/,
+);
+assert.throws(
   () => normalizeAnnouncementDraft({ version: "", title: "主题", content: "内容" }),
   /版本号不能为空/,
 );
@@ -388,6 +392,11 @@ assert.equal(calculateLanePowerRank([
 ]), 22.115);
 assert.equal(formatLanePowerRank(22.999), "22");
 assert.equal(formatLanePowerRank(35), "35");
+assert.deepEqual(createHeroImageCandidates({ heroId: 167, skinIndex: 1, preferPortrait: true }), [
+  "/heroes/images/167.jpg",
+  "/heroes/skins/167/1.jpg",
+]);
+assert.equal(createHeroImageCandidates({ heroId: 167, skinIndex: 1 })[0], "/heroes/skins/167/1.jpg");
 assert.deepEqual(createHeroImageCandidates({
   heroId: 167,
   skinIndex: 2,

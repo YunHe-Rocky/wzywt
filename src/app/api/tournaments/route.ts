@@ -1,71 +1,26 @@
 import { withRequestCapacity } from "@/lib/request-capacity";
-export const dynamic = "force-dynamic";
-
-import { NextRequest, NextResponse } from "next/server";
-import { randomInt } from "node:crypto";
-import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/db";
-import { authenticate } from "@/lib/auth";
-import { normalizeTournamentDraft, TournamentValidationError } from "@/features/tournaments/model";
-import { tryReadJsonRequest } from "@/lib/request-validation";
+import { respondJson } from "@/lib/api-errors";
+import { requireAuth } from "@/lib/auth";
+import { singleQuery, readJsonObject } from "@/lib/request-validation";
+import { createRoom } from "@/features/tournaments/server/rooms";
 import { listTournamentLobbyForUser } from "@/features/tournaments/server/list";
 
-function generateCode(): string {
-  return String(randomInt(100_000, 1_000_000));
-}
+export const dynamic = "force-dynamic";
 
-async function handleGET(req: NextRequest) {
-  const auth = await authenticate();
-  if (!auth.ok) return NextResponse.json({ error: auth.code === "BANNED" ? "账户已被封禁" : "请先登录" }, { status: auth.code === "BANNED" ? 403 : 401 });
-  const { userId } = auth.user;
+export const GET = withRequestCapacity(function handleGET(request: Request) {
+  return respondJson(request, "tournaments.list", async () => {
+    const { userId } = await requireAuth();
+    const query = new URL(request.url).searchParams;
+    return listTournamentLobbyForUser(userId, {
+      tournaments: singleQuery(query, "tournamentCursor"),
+      publicTournaments: singleQuery(query, "publicTournamentCursor"),
+    });
+  });
+});
 
-  return NextResponse.json(await listTournamentLobbyForUser(userId, {
-    tournaments: req.nextUrl.searchParams.get("tournamentCursor"),
-    publicTournaments: req.nextUrl.searchParams.get("publicTournamentCursor"),
-  }));
-}
-
-async function handlePOST(req: NextRequest) {
-  const auth = await authenticate();
-  if (!auth.ok) return NextResponse.json({ error: auth.code === "BANNED" ? "账户已被封禁" : "请先登录" }, { status: auth.code === "BANNED" ? 403 : 401 });
-  const { userId } = auth.user;
-
-  const parsedBody = await tryReadJsonRequest<Record<string, unknown>>(req);
-  if (!parsedBody.ok) return parsedBody.response;
-  const body = parsedBody.value;
-
-  let draft;
-  try {
-    draft = normalizeTournamentDraft(body);
-  } catch (error) {
-    if (error instanceof TournamentValidationError) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
-    }
-    throw error;
-  }
-
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      const tournament = await prisma.tournament.create({
-        data: {
-          name: draft.name!,
-          code: generateCode(),
-          deadline: draft.deadline!,
-          isPublic: draft.isPublic!,
-          announcement: draft.announcement ?? null,
-          admins: { create: { userId, role: "owner" } },
-          players: { create: { userId, isSpectator: false } },
-        },
-        include: { admins: true, _count: { select: { players: true } } },
-      });
-      return NextResponse.json({ tournament });
-    } catch (error) {
-      const codeCollision = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
-      if (!codeCollision || attempt === 4) throw error;
-    }
-  }
-  throw new Error("unreachable");
-}
-
-export const GET = withRequestCapacity(handleGET);
-export const POST = withRequestCapacity(handlePOST);
+export const POST = withRequestCapacity(function handlePOST(request: Request) {
+  return respondJson(request, "tournaments.create", async () => {
+    const { userId } = await requireAuth();
+    return createRoom(userId, await readJsonObject(request, ["name", "deadline", "isPublic", "announcement"], 16_384));
+  });
+});

@@ -1,8 +1,13 @@
-import { CLASS_LABELS, ROLE_LABELS } from "@/core/game";
+import { ServiceError } from "@/lib/service-error";
+import { CLASS_LABELS, ROLE_LABELS, ROLES } from "@/core/game";
 import { prisma } from "@/lib/db";
 import { cacheGet, cacheSet } from "@/lib/redis";
 
 export async function listHeroes(filters: { roleType?: string | null; heroType?: string | null } = {}) {
+  if (filters.roleType && !ROLES.some(role => role === filters.roleType)) throw new ServiceError("VALIDATION_ERROR", "无效分路");
+  if (filters.heroType && (!/^[1-9]\d*$/.test(filters.heroType) || !Object.hasOwn(CLASS_LABELS, filters.heroType))) {
+    throw new ServiceError("VALIDATION_ERROR", "无效英雄类型");
+  }
   const canCache = !filters.roleType && !filters.heroType;
   if (canCache) {
     const cached = await cacheGet<Array<Record<string, unknown>>>("heroes", "list:v2");

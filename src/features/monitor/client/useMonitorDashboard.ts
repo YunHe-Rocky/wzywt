@@ -25,6 +25,13 @@ let nextLogId = 1;
 
 export function useMonitorDashboard() {
   const [logs, setLogs] = useState<MonitorLogEntry[]>([]);
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const sync = () => setVisible(document.visibilityState !== "hidden");
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, []);
   const [connected, setConnected] = useState(false);
   const [lastCycle, setLastCycle] = useState(0);
   const [checking, setChecking] = useState(false);
@@ -39,7 +46,7 @@ export function useMonitorDashboard() {
   }, []);
 
   useEffect(() => {
-    if (!leaseId) return;
+    if (!leaseId || !visible) return;
     const events = openMonitorEvents();
     events.onopen = () => setConnected(true);
     events.onerror = () => setConnected(false);
@@ -65,12 +72,13 @@ export function useMonitorDashboard() {
     };
     return () => {
       events.close();
+      setConnected(false);
       manualCheckRef.current?.abort();
     };
-  }, [addLog, leaseId]);
+  }, [addLog, leaseId, visible]);
 
   useEffect(() => {
-    if (!leaseId) return;
+    if (!leaseId || !visible) return;
     const controller = new AbortController();
     let refreshing = false;
     const refresh = () => {
@@ -97,7 +105,7 @@ export function useMonitorDashboard() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [leaseId]);
+  }, [leaseId, visible]);
 
   const triggerCheck = useCallback(async () => {
     if (manualCheckRef.current) return;

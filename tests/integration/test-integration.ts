@@ -1,14 +1,29 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
+import { resolveCombatPostLink } from "@/features/combat-posts/server/service";
+import { PermissionError } from "@/lib/permissions";
+import { getRoom, updateRoom, extendRoom, deleteRoom } from "@/features/tournaments/server/rooms";
+import { submitApplication, reviewApplication, addTemporaryPlayer } from "@/features/tournaments/server/membership";
+import { saveTournamentPick } from "@/features/tournaments/server/picks";
 import { addRegisteredTournamentPlayer } from "@/features/tournaments/server/capacity";
 import { commitTournamentSplit, SplitConflictError } from "@/features/tournaments/server/split";
 import { kickTournamentMember, leaveTournament } from "@/features/tournaments/server/management";
 import { completeMatchRecognition, recoverInterruptedRecognitions } from "@/features/matches/server/recognition";
 import { applyMatchCorrection } from "@/features/matches/server/records";
 import { deleteUserAndOwnedTournaments } from "@/features/users/server/deleteUser";
-import { releaseMediaReservation, reserveMediaUpload } from "@/features/media/server/quota";
+import {
+  attachMediaReservation, consumeMediaReservation, processExpiredMediaReservations,
+  releaseMediaReservation, reserveMediaUpload,
+} from "@/features/media/server/quota";
+import { finishMediaCleanup, queueMediaCleanup } from "@/features/media/server/storage-cleanup";
 import { ServiceError } from "@/lib/service-error";
+import { addPower, removePower, savePreferences, getPreferences } from "@/features/profile/server/preferences";
+import { publishedChangelog } from "@/features/announcements/server/service";
+import { ROLES } from "@/core/game";
+import { completePasswordReset } from "@/features/auth/server/reset-password";
+import { updateCredentials } from "@/features/auth/server/credentials";
+import { createPasswordResetToken } from "@/lib/auth-rate-limit";
 
 function assertSafeIntegrationDatabase(): void {
   if (process.env.ALLOW_INTEGRATION_TEST_DATABASE !== "1") {
@@ -28,6 +43,7 @@ const prefix = `ci_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
 const tournamentIds: number[] = [];
 const userIds: number[] = [];
 const heroIds: number[] = [];
+let noticeId: number | undefined;
 
 async function main(): Promise<void> {
 assertSafeIntegrationDatabase();
@@ -62,7 +78,49 @@ try {
     const videoStartedAt = new Date();
     const videoReservation = await reserveMediaUpload(userIds[0], "combat-video", 80, videoStartedAt, 61 * 60_000);
     assert.equal(videoReservation.expiresAt.getTime() - videoStartedAt.getTime(), 61 * 60_000, "long video uploads must retain their quota reservation through the upload deadline");
-    await releaseMediaReservation(videoReservation.id, userIds[0]);
+    const key = `post-videos/${prefix}.mp4`;
+    const userId = userIds[0];
+    await assert.rejects(attachMediaReservation(videoReservation.id, userId, key, 81), { code: "CONFLICT" });
+    await attachMediaReservation(videoReservation.id, userId, key, 75);
+    const commitUsage = () => prisma.$transaction(tx => consumeMediaReservation(tx, videoReservation.id, userId, key, 75));
+    await commitUsage();
+    await assert.rejects(commitUsage(), { code: "CONFLICT" });
+    await releaseMediaReservation(videoReservation.id, userId);
+    const usage = await prisma.mediaUploadUsage.findUniqueOrThrow({ where: { id: videoReservation.id } });
+    assert.equal(usage.bytes, BigInt(75), "charge only the final payload, exactly once");
+    await assert.rejects(reserveMediaUpload(userId, "match-screenshot", 26, usage.createdAt), error =>
+      error instanceof ServiceError && error.code === "PAYLOAD_TOO_LARGE"
+      && (error.details as { scope?: string })?.scope === "USER_DAILY", "no storage reference is needed for daily accounting");
+    const remaining = await reserveMediaUpload(userId, "match-screenshot", 25, usage.createdAt);
+    await releaseMediaReservation(remaining.id, userId);
+
+    const old = new Date("2001-01-02T00:00:00Z");
+    const expired = await prisma.mediaUploadReservation.create({ data: {
+      id: randomUUID(), userId, kind: "combat-video", storageKey: key + ".expired", bytes: BigInt(12), expiresAt: old,
+    } });
+    await assert.rejects(prisma.$transaction(tx =>
+      consumeMediaReservation(tx, expired.id, userId, expired.storageKey!, 12)), { code: "CONFLICT" });
+    const fail = { delete: async () => { throw new Error("temporary storage outage"); } };
+    assert.deepEqual(await processExpiredMediaReservations(fail, old), { processed: 0, failed: 1 });
+    const retry = await prisma.mediaUploadReservation.findUniqueOrThrow({ where: { id: expired.id } });
+    assert.equal(retry.state, "CLEANUP");
+    assert.ok(retry.expiresAt > old);
+    const deletes: string[] = [];
+    const storage = { delete: async (storageKey: string) => { deletes.push(storageKey); } };
+    await Promise.all([processExpiredMediaReservations(storage, retry.expiresAt), processExpiredMediaReservations(storage, retry.expiresAt)]);
+    assert.deepEqual(deletes, [expired.storageKey], "only the cleanup claimant unlinks the expired file");
+    assert.equal(await prisma.mediaUploadReservation.count({ where: { id: expired.id } }), 0);
+
+    const job = await prisma.$transaction(tx => queueMediaCleanup(key + ".previous", "screenshot-replaced", tx));
+    try {
+      assert.equal(await finishMediaCleanup(fail, job), false);
+      assert.ok(await prisma.kvCache.findUnique({ where: { key: job.key } }));
+      assert.equal(await finishMediaCleanup(storage, job), true);
+      assert.equal(await prisma.kvCache.findUnique({ where: { key: job.key } }), null);
+      assert.deepEqual(deletes, [expired.storageKey, job.storageKey]);
+    } finally {
+      await prisma.kvCache.deleteMany({ where: { key: job.key } });
+    }
   } finally {
     for (const [key, value] of Object.entries({
       MEDIA_USER_STORED_QUOTA_BYTES: quotaEnvironment.userStored,
@@ -86,9 +144,31 @@ try {
   });
   tournamentIds.push(capacityTournament.id);
 
+  const roomId = capacityTournament.id;
+  await assert.rejects(() => addRegisteredTournamentPlayer(roomId, userIds[9]), PermissionError);
+  await assert.rejects(() => addRegisteredTournamentPlayer(roomId, userIds[9], "wrong!"), PermissionError);
+  await assert.rejects(() => getRoom(roomId, userIds[9]), PermissionError);
+  await assert.rejects(() => updateRoom(roomId, userIds[4], { isPublic: true }), PermissionError);
+  await assert.rejects(() => submitApplication(roomId, userIds[10], "补位"), PermissionError);
+  await assert.rejects(() => addTemporaryPlayer(roomId, userIds[3], "补位"), PermissionError);
+  const { application } = await submitApplication(roomId, userIds[1], "补位");
+  const ownerView = await getRoom(roomId, userIds[0]);
+  assert.equal(ownerView.tournament.applications.length, 1);
+  assert.equal((await getRoom(roomId, userIds[4])).tournament.applications.length, 0);
+  await assert.rejects(() => reviewApplication(roomId, userIds[4], application.id, "approved"), PermissionError);
+  await reviewApplication(roomId, userIds[0], application.id, "rejected");
+  await assert.rejects(() => reviewApplication(roomId, userIds[0], application.id, "approved"), /已处理/);
+  await updateRoom(roomId, userIds[0], { isPublic: true });
+  const visitor = await getRoom(roomId, userIds[10]);
+  assert.equal(visitor.isVisitor, true);
+  assert.equal(visitor.tournament.players.length, 0);
+  assert.equal(visitor.tournament.applications.length, 0);
+  await updateRoom(roomId, userIds[0], { isPublic: false });
+  await extendRoom(roomId, userIds[0], new Date(capacityTournament.deadline.getTime() + 60_000).toISOString());
+
   const capacityResults = await Promise.allSettled([
-    addRegisteredTournamentPlayer(capacityTournament.id, userIds[9]),
-    addRegisteredTournamentPlayer(capacityTournament.id, userIds[10]),
+    addRegisteredTournamentPlayer(capacityTournament.id, userIds[9], capacityTournament.code),
+    addRegisteredTournamentPlayer(capacityTournament.id, userIds[10], capacityTournament.code),
   ]);
   assert.equal(capacityResults.filter(({ status }) => status === "fulfilled").length, 1);
   assert.equal(await prisma.tournamentPlayer.count({
@@ -125,7 +205,9 @@ try {
   });
   tournamentIds.push(splitTournament.id);
   const expectedPlayerIds = [...userIds.slice(0, 10)].sort((a, b) => a - b);
-  const splitData = { version: 2, teamRed: [], teamBlue: [] };
+  const team = (ids: number[]) => ids.map((userId, index) => ({ userId, assignedRole: ROLES[index] }));
+  const splitData = { version: 2, teamRed: team(userIds.slice(0, 5)), teamBlue: team(userIds.slice(5, 10)) };
+  await assert.rejects(() => commitTournamentSplit({ tournamentId: splitTournament.id, adminId: userIds[4], expectedPlayerIds, splitData }), SplitConflictError);
   const splitResults = await Promise.allSettled([
     commitTournamentSplit({
       tournamentId: splitTournament.id,
@@ -183,6 +265,14 @@ try {
   assert.equal(match.players.length, 10);
   assert.equal(match.tacticRooms.length, 2);
 
+  const author = { userId: userIds[2], role: "member" };
+  const outsider = { userId: userIds[10], role: "member" };
+  const link = { tournamentId: splitTournament.id, matchId: match.id };
+  await assert.rejects(resolveCombatPostLink(prisma, author, link), { code: "NOT_FOUND" });
+  await assert.rejects(resolveCombatPostLink(prisma, { ...author, role: "admin" }, link), { code: "BUSINESS_VALIDATION_FAILED" });
+  await assert.rejects(resolveCombatPostLink(prisma, outsider, { tournamentId: link.tournamentId }), { code: "NOT_FOUND" });
+  assert.deepEqual(await resolveCombatPostLink(prisma, author, { tournamentId: String(link.tournamentId) }), { ...link, matchId: null });
+
   const recognition = await prisma.matchRecognition.create({
     data: {
       matchId: match.id,
@@ -198,6 +288,10 @@ try {
     where: { id: match.id },
     data: { status: "SUBMITTED", activeRecognitionId: recognition.id, redTotalKills: 5, blueTotalKills: 5 },
   });
+  assert.deepEqual(await resolveCombatPostLink(prisma, author, { matchId: String(match.id) }), link);
+  await assert.rejects(resolveCombatPostLink(prisma, outsider, link), { code: "NOT_FOUND" });
+  assert.deepEqual(await resolveCombatPostLink(prisma, { ...outsider, role: "admin" }, link), link);
+  await assert.rejects(resolveCombatPostLink(prisma, author, { ...link, tournamentId: link.tournamentId + 1 }), { code: "VALIDATION_ERROR" });
   const lateRecognition = await completeMatchRecognition({
     recognitionId: recognition.id,
     matchId: match.id,
@@ -281,6 +375,61 @@ try {
     },
   });
   heroIds.push(hero.heroId);
+  const pick = { heroId: hero.heroId, roleType: "mid", team: "red", equipIds: [] };
+  await assert.rejects(() => saveTournamentPick(splitTournament.id, userIds[0], { ...pick, targetUserId: userIds[2] }), PermissionError);
+  await assert.rejects(() => saveTournamentPick(splitTournament.id, userIds[2], { ...pick, targetUserId: userIds[10] }), PermissionError);
+  await assert.rejects(() => saveTournamentPick(splitTournament.id, userIds[2], { ...pick, team: "blue" }), /不一致/);
+  await assert.rejects(() => saveTournamentPick(splitTournament.id, userIds[2], { ...pick, equipIds: [2147483647] }), /装备不存在/);
+  await saveTournamentPick(splitTournament.id, userIds[2], pick);
+  assert.equal((await prisma.tournamentPick.findUniqueOrThrow({
+    where: { tournamentId_userId: { tournamentId: splitTournament.id, userId: userIds[2] } },
+  })).team, "red");
+  await assert.rejects(() => deleteRoom(splitTournament.id, { userId: userIds[0], role: "user" }), /归档/);
+  await assert.rejects(() => updateRoom(splitTournament.id, userIds[0], {
+    deadline: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+  }), /分队/);
+  // Race for the last free slot using only records created by this test.
+  const powerUser = userIds[3];
+  const preferences = ROLES.map((role, index) => ({ role_type: role, preference_rank: index + 1, role_rank: 6 }));
+  await savePreferences(powerUser, preferences);
+  await assert.rejects(savePreferences(powerUser, preferences.map(row => ({ ...row, preference_rank: 1 }))), ServiceError);
+  assert.deepEqual((await getPreferences(powerUser)).preferences.map(row => row.roleType), ROLES);
+  const testHeroes = [hero];
+  for (let n = 1; n < 4; n++) {
+    const created = await prisma.hero.create({ data: {
+      heroId: hero.heroId + n, name: prefix + "_hero" + n, title: "integration", roleType: "mid",
+      imageUrl: "integration.png", skillsJson: "[]",
+    } });
+    testHeroes.push(created);
+    heroIds.push(created.heroId);
+  }
+  const add = (index: number) => addPower(powerUser, {
+    roleType: "mid", heroId: testHeroes[index].heroId, heroName: "ignored", powerScore: 5000,
+  });
+  const savedPower = await add(0);
+  assert.equal(savedPower.heroName, hero.name);
+  await assert.rejects(add(0), (error: unknown) => error instanceof ServiceError && error.status === 409);
+  await assert.rejects(removePower(userIds[4], savedPower.id), (error: unknown) => error instanceof ServiceError && error.status === 404);
+  await add(1);
+  const attempts = await Promise.allSettled([add(2), add(3)]);
+  assert.equal(attempts.filter(result => result.status === "fulfilled").length, 1, "only one request may take slot three");
+  for (const result of attempts) if (result.status === "rejected") {
+    assert.ok(result.reason instanceof ServiceError && [400, 409].includes(result.reason.status));
+  }
+  assert.equal(await prisma.heroPower.count({ where: { userId: powerUser, roleType: "mid" } }), 3);
+  await removePower(powerUser, savedPower.id);
+  assert.equal(await prisma.heroPower.count({ where: { userId: powerUser, roleType: "mid" } }), 2);
+
+  const notice = await prisma.announcement.create({ data: {
+    title: prefix, version: "v1", brief: "test", content: prefix, slug: prefix, published: false,
+  } });
+  noticeId = notice.id;
+  await assert.rejects(publishedChangelog(prefix), (error: unknown) => error instanceof ServiceError && error.status === 404);
+  await prisma.announcement.update({ where: { id: notice.id }, data: { published: true } });
+  const published = await publishedChangelog(prefix);
+  assert.ok(published.content?.includes(prefix));
+  console.log("Role ordering, cross-account denial, concurrent hero limits and publication visibility passed.");
+
   const heroPlayer = await prisma.matchPlayer.update({
     where: { id: bluePlayer.id },
     data: { heroId: hero.heroId, heroName: hero.name },
@@ -368,15 +517,37 @@ try {
 
   const disposable = await prisma.user.create({ data: { username: `${prefix}_disposable`, passwordHash: "integration-test" } });
   userIds.push(disposable.id);
-  assert.equal((await deleteUserAndOwnedTournaments(disposable.id)).mode, "deleted");
+  const pending = await createPasswordResetToken(disposable.id, disposable.sessionVersion);
+  const nextVersion = await updateCredentials({ id: disposable.id, sessionVersion: disposable.sessionVersion }, {
+    securityQuestion: "CI", securityAnswerHash: "integration-fixture",
+  });
+  const replacement = { newPassword: "fixture-new-password", confirmPassword: "fixture-new-password" };
+  const ip = prefix + "_fixture";
+  await assert.rejects(() => completePasswordReset({ ...replacement, resetToken: pending }, ip),
+    (error: unknown) => error instanceof ServiceError && error.code === "VALIDATION_ERROR");
+  await assert.rejects(() => createPasswordResetToken(disposable.id, disposable.sessionVersion),
+    (error: unknown) => error instanceof ServiceError && error.code === "INVALID_CREDENTIALS");
+  const resetToken = await createPasswordResetToken(disposable.id, nextVersion);
+  const results = await Promise.allSettled([1, 2].map(() => completePasswordReset({ ...replacement, resetToken }, ip)));
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1, "a reset token must work exactly once");
+  assert.ok(results.some(result => result.status === "rejected" && result.reason instanceof ServiceError && result.reason.code === "VALIDATION_ERROR"));
+  const changed = await prisma.user.findUniqueOrThrow({ where: { id: disposable.id } });
+  assert.equal(changed.sessionVersion, nextVersion + 1);
+  await assert.rejects(() => deleteUserAndOwnedTournaments(disposable.id, nextVersion));
+  assert.equal((await deleteUserAndOwnedTournaments(disposable.id, changed.sessionVersion)).mode, "deleted");
   assert.equal(await prisma.user.findUnique({ where: { id: disposable.id } }), null);
 
   console.log("Capacity, split, match state/correction/account lifecycle, combat post, and tactic integration tests passed.");
 } finally {
+  if (noticeId !== undefined) await prisma.announcement.deleteMany({ where: { id: noticeId, slug: prefix } });
+  await prisma.heroPower.deleteMany({ where: { userId: { in: userIds } } });
+  await prisma.rolePreference.deleteMany({ where: { userId: { in: userIds } } });
   await prisma.combatPost.deleteMany({ where: { title: { startsWith: prefix } } });
   await prisma.adminOperation.deleteMany({ where: { tournamentId: { in: tournamentIds } } });
   await prisma.internalMatch.deleteMany({ where: { tournamentId: { in: tournamentIds } } });
   await prisma.tournament.deleteMany({ where: { id: { in: tournamentIds } } });
+  await prisma.passwordResetToken.deleteMany({ where: { userId: { in: userIds } } });
+  await prisma.mediaUploadUsage.deleteMany({ where: { userId: { in: userIds } } });
   await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   await prisma.hero.deleteMany({ where: { heroId: { in: heroIds } } });
   await prisma.$disconnect();

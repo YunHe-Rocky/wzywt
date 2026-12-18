@@ -27,10 +27,14 @@ export function normalizeAnnouncementDraft(input: unknown): AnnouncementDraft {
     throw new AnnouncementValidationError("公告数据格式错误");
   }
   const draft = input as Record<string, unknown>;
+  const content = requireText(draft.content, "主要内容", 65_535);
+  if (new TextEncoder().encode(content).byteLength > 65_535) {
+    throw new AnnouncementValidationError("主要内容不能超过 65535 个 UTF-8 字节");
+  }
   return {
     version: requireText(draft.version, "版本号", 32),
     title: requireText(draft.title, "公告主题", 128),
-    content: requireText(draft.content, "主要内容", 65_535),
+    content,
   };
 }
 

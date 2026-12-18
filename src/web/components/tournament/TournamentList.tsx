@@ -19,9 +19,9 @@ const shell = "tournament-lobby page-shell page-shell--wide";
 function LobbyBanner() {
   return <header className="lobby-banner">
     <div className="lobby-banner-copy">
-      <p className="lobby-format"><b>5V5</b> 好友赛</p>
+      <p className="lobby-format"><ArenaIcon name="swords" width="17" height="17" />5v5 好友赛</p>
       <h1>赛事大厅</h1>
-      <p className="lobby-banner-caption"><ArenaIcon name="users" width="16" height="16" />每房 {TOURNAMENT_CAPACITY} 人</p>
+      <p className="lobby-banner-caption">每房 {TOURNAMENT_CAPACITY} 人 · 五路分队</p>
     </div>
   </header>;
 }
@@ -198,7 +198,7 @@ function AuthenticatedTournamentList({ prefix, userId }: { prefix: string; userI
     void perform("join", async () => {
       const { room, existing } = joinPreview;
       if (!existing) {
-        const { ok, data } = await joinTournament(room.id);
+        const { ok, data } = await joinTournament(room.id, room.code);
         if (!ok) throw new Error(data.error || "加入失败，请重试");
       }
       enterRoom(room.id);
@@ -211,13 +211,13 @@ function AuthenticatedTournamentList({ prefix, userId }: { prefix: string; userI
   return <div className={shell}>
     <div className="lobby-front"><LobbyBanner />
     <form id="join-room" className="lobby-join" aria-label="按房间号加入" onSubmit={event => { event.preventDefault(); previewRoom(joinCode); }}>
-      <label htmlFor="lobby-code"><ArenaIcon name="users" />房间号加入</label>
+      <label htmlFor="lobby-code"><ArenaIcon name="ticket" />凭号进房</label>
       <div className="lobby-join-controls">
         <RoomCodeInput ref={roomCodeInput} id="lobby-code" value={joinCode} aria-label="6 位房间号" placeholder="6 位房间号"
           aria-invalid={failure?.operation === "preview"} aria-describedby={failure?.operation === "preview" ? "lobby-join-error" : undefined}
           onValueChange={value => { setJoinCode(value); setFailure(current => current?.operation === "preview" ? null : current); }}
           onPasteError={() => setFailure({ operation: "preview", message: "请粘贴一个完整的 6 位房间号或组队邀请" })} />
-        <button type="submit" className="btn-primary" disabled={busy}>加入</button>
+        <button type="submit" className="btn-primary" disabled={busy}>加入<ArenaIcon name="arrow" width="16" height="16" /></button>
       </div>
       <button type="button" className="btn-ghost lobby-create-toggle" disabled={busy}
         aria-expanded={showCreate} aria-controls="create-room" onClick={() => setShowCreate(!showCreate)}>
@@ -227,7 +227,10 @@ function AuthenticatedTournamentList({ prefix, userId }: { prefix: string; userI
     {failure && failure.operation !== "create" && <p id="lobby-join-error" role="alert" className="lobby-error">{failure.message}</p>}
 
     {showCreate && <form id="create-room" className="lobby-create" aria-labelledby="lobby-create-title" onSubmit={event => { event.preventDefault(); createRoom(); }}>
-      <h2 id="lobby-create-title">创建房间</h2>
+      <div className="lobby-create-heading">
+        <h2 id="lobby-create-title">创建房间</h2>
+        <label className="lobby-visibility"><input type="checkbox" checked={isPublic} onChange={event => setIsPublic(event.target.checked)} />公开赛事</label>
+      </div>
       <div className="lobby-create-fields">
         <div className="lobby-field">
           <label htmlFor="lobby-name">赛事名称</label>
@@ -247,11 +250,13 @@ function AuthenticatedTournamentList({ prefix, userId }: { prefix: string; userI
           <textarea id="lobby-announcement" rows={3} maxLength={TOURNAMENT_ANNOUNCEMENT_MAX_LENGTH} placeholder="给队友留句话（可选）"
             value={announcement} onChange={event => setAnnouncement(event.target.value)} />
         </div>
-        <label className="lobby-visibility"><input type="checkbox" checked={isPublic} onChange={event => setIsPublic(event.target.checked)} />公开赛事</label>
       </div>}
       {failure?.operation === "create" && <p role="alert" className="lobby-error">{failure.message}</p>}
       <div className="lobby-create-actions">
-        <button type="button" className="btn-subtle" aria-expanded={showMore} aria-controls="lobby-create-options" onClick={() => setShowMore(!showMore)}>{showMore ? "收起" : "更多"}</button>
+        <button type="button" className="btn-subtle" aria-expanded={showMore} aria-controls="lobby-create-options" onClick={() => setShowMore(!showMore)}>
+          {showMore ? "收起" : "更多"}<ArenaIcon name="chevron" width="14" height="14" />
+        </button>
+        <p>{isPublic ? "其他玩家可在大厅找到此房间" : "仅通过房间号邀请好友"}</p>
         <button type="submit" className="btn-primary" disabled={busy}>{operation === "create" ? "创建中…" : "创建"}</button>
       </div>
     </form>}

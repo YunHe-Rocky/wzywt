@@ -89,7 +89,7 @@ export function TournamentMembers({
 
   return <section className="room-roster" aria-labelledby="room-roster-title">
     <header className="room-roster-heading">
-      <h2 id="room-roster-title" className="room-panel-title">选手列表</h2>
+      <h2 id="room-roster-title" className="room-panel-title"><ArenaIcon name="users" />选手列表</h2>
       <span>{playerCount} 人参战{tempCount > 0 && ` · 含 ${tempCount} 位补位`}</span>
     </header>
     <ul className="room-seats" data-manage={isAdmin} aria-label="参战席位">

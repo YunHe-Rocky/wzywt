@@ -74,6 +74,7 @@ async function run(width, mobile) {
   const page = await context.newPage();
   const errors = [];
   const previewCodes = [], joined = [], created = [], cursors = [];
+  let newsReads = 0, sessionReads = 0, busyAt = 0, failSession = false;
   let signedIn = true, lobbyState = "rooms", denyPreview = false, leases = 0, guestListings = 0;
   const lobbyPayload = () => ({
     tournaments: lobbyState === "empty" ? [] : [mine],
@@ -87,7 +88,11 @@ async function run(width, mobile) {
     const request = route.request();
     const url = new URL(request.url());
     const respond = (json, status = 200) => route.fulfill({ status, json });
-    if (url.pathname === "/api/auth/me") return respond({ user: signedIn ? user : null });
+    if (url.pathname === "/api/auth/me") {
+      sessionReads++;
+      if (failSession) return respond({ code: "RESOURCE_BUSY" }, 503);
+      return respond({ user: signedIn ? user : null });
+    }
     if (url.pathname === "/api/auth/login") {
       signedIn = true;
       return respond({ id: user.id, username: user.username });
@@ -101,12 +106,17 @@ async function run(width, mobile) {
       if (resourcePage === "home") return respond({
         lease: { id: "home", userId: signedIn ? user.userId : null },
         immediate: {
-          "home.public-tournaments": { data: [training], version: "home-rooms" },
+          "home.public-tournaments": { data: [{ ...open, announcement: "八点开局，人齐喊一声。" }, { ...training, announcement: "练分路，打两局再散。" }, full, expired], version: "home-rooms" },
           "home.announcements": { data: [], version: "home-announcements" },
         },
       });
       if (resourcePage !== "tournaments") return respond({ lease: { id: "other", userId: null }, immediate: {} });
       leases++;
+      if (lobbyState === "busy") {
+        lobbyState = "empty";
+        busyAt = Date.now();
+        return route.fulfill({ status: 503, headers: { "Retry-After": "1" }, json: { code: "RESOURCE_BUSY" } });
+      }
       if (lobbyState === "error") return respond({ error: "房间列表暂时不可用" }, 503);
       return respond({
         lease: { id: "lobby", userId: user.userId },
@@ -114,7 +124,10 @@ async function run(width, mobile) {
       });
     }
     if (url.pathname === "/api/resources/data") {
-      if (url.searchParams.get("leaseId") === "home") return respond({ data: [], version: "home-news" });
+      if (url.searchParams.get("leaseId") === "home") {
+        newsReads++;
+        return respond({ data: [], version: "home-news" });
+      }
       return respond({ data: lobbyPayload(), version: "lobby-fixture" });
     }
     if (url.pathname === "/api/tournaments" && request.method() === "GET") {
@@ -139,6 +152,7 @@ async function run(width, mobile) {
     }
     const join = /^\/api\/tournaments\/(\d+)\/join$/.exec(url.pathname);
     if (join && request.method() === "POST") {
+      if (Number(join[1]) === invite.id) assert.equal(request.postDataJSON().code, invite.code, "private joins must present the invite code");
       joined.push(Number(join[1]));
       return respond({ ok: true });
     }
@@ -156,6 +170,20 @@ async function run(width, mobile) {
     await visit();
     const openRow = getRow(open);
     await openRow.waitFor();
+    assert.equal(sessionReads, 1, "header and lobby share one concurrent session read");
+    const contrast = await page.getByRole("button", { name: "打开用户菜单" }).locator('[role="img"]').evaluate(label => {
+      const box = getComputedStyle(label.parentElement);
+      function luminance(rgb) {
+        const [r, g, b] = rgb.match(/\d+/g).slice(0, 3).map(Number).map(value => {
+          const channel = value / 255;
+          return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+        });
+        return .2126 * r + .7152 * g + .0722 * b;
+      }
+      const foreground = luminance(box.color), background = luminance(box.backgroundColor);
+      return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
+    });
+    assert.ok(contrast >= 4.5, "account initials must be legible on the dark masthead");
     const publicList = page.getByRole("region", { name: "公开房间" });
     const myList = page.getByRole("region", { name: "我的房间" });
     assert.deepEqual(await publicList.getByRole("heading", { level: 3 }).allTextContents(), [open, training, full, expired].map(item => item.name));
@@ -181,6 +209,17 @@ async function run(width, mobile) {
     }
 
     const party = publicList.getByRole("radiogroup", { name: /同行人数/ });
+    const searchToggle = button(publicList, "搜索公开房间");
+    await searchToggle.click();
+    const searchRooms = publicList.getByRole("searchbox");
+    await searchRooms.fill(training.name);
+    assert.deepEqual(await publicList.getByRole("heading", { level: 3 }).allTextContents(), [training.name]);
+    await searchRooms.fill("#" + open.code);
+    assert.deepEqual(await publicList.getByRole("heading", { level: 3 }).allTextContents(), [open.name]);
+    assert.deepEqual(await myList.getByRole("heading", { level: 3 }).allTextContents(), [mine.name]);
+    await searchRooms.press("Escape");
+    assert.ok(await searchToggle.evaluate(el => el === document.activeElement));
+    assert.equal(await publicList.getByRole("listitem").count(), 4);
     const choose = size => party.getByRole("radio", { name: size ? size + " 人" : "不限", exact: true });
     await choose(1).check();
     assert.deepEqual(await publicList.getByRole("heading", { level: 3 }).allTextContents(), [open.name, training.name]);
@@ -275,6 +314,24 @@ async function run(width, mobile) {
     assert.equal(created[0].isPublic, false);
     assert.ok(Date.parse(created[0].deadline) > Date.now());
 
+    failSession = true;
+    const previousLeases = leases;
+    await visit();
+    await page.getByRole("alert").filter({ hasText: "未能确认登录状态" }).waitFor();
+    assert.equal(leases, previousLeases, "unverified sessions must not open the private lobby");
+    assert.equal(new URL(page.url()).pathname, lobbyPath);
+    failSession = false;
+    await button(page, "重新连接").click();
+    await openRow.waitFor();
+    assert.equal(leases, previousLeases + 1);
+
+    lobbyState = "busy";
+    const beforeBusy = leases;
+    await visit();
+    await page.getByText("暂无公开房间").waitFor();
+    assert.equal(leases, beforeBusy + 2, "busy admission recovers automatically without duplicate leases");
+    assert.ok(Date.now() - busyAt >= 950, "recovery observes Retry-After");
+
     lobbyState = "error";
     await visit();
     await page.getByText("房间列表暂时不可用").waitFor();
@@ -302,6 +359,36 @@ async function run(width, mobile) {
     await page.goto(base + homePath + "?from=invite");
     const homeCode = page.getByRole("textbox", { name: "房间号", exact: true });
     const enter = button(page, "进房");
+    const homeList = page.getByRole("region", { name: "公开房间" });
+    const homeParty = homeList.getByRole("radiogroup", { name: /同行人数/ });
+    await homeParty.waitFor();
+    await homeList.getByRole("status").filter({ hasText: "2 间可报 · 7 个空位" }).waitFor();
+    await assertViewportBounds(page, "home-hall");
+    if (artifacts) await page.screenshot({ path: path.join(artifacts, `home-screen-${width}.png`) });
+    if (mobile) {
+      const priorNewsReads = newsReads;
+      await page.waitForLoadState("networkidle");
+      assert.equal(newsReads, priorNewsReads, "hidden news does not consume a request");
+      await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).searchParams.get("resource") === "home.official-news"),
+        button(page, "消息").click(),
+      ]);
+      assert.equal(newsReads, priorNewsReads + 1, "the news loads on demand");
+      await button(page, "房间").click();
+      await page.setViewportSize({ width: 320, height: 720 });
+      await assertViewportBounds(page, "home-narrow");
+      await page.setViewportSize({ width, height: 844 });
+    }
+    await homeParty.getByRole("radio", { name: "4 人" }).check();
+    assert.equal(await homeList.getByRole("article").count(), 1);
+    await homeList.getByText("正好坐满").waitFor();
+    await button(page, "找公开局").click();
+    await button(page, "看席位").click();
+    await homeList.getByText("参战席位", { exact: false }).waitFor();
+    await button(page, "凭号进房").click();
+    await homeParty.getByRole("radio", { name: "5 人" }).check();
+    await button(page, "清除人数筛选").click();
+    assert.equal(await homeList.getByRole("article").count(), 4);
     const beforeGuestLookup = previewCodes.length;
     const seatToggle = page.getByRole("button", { name: new RegExp("查看" + training.name + "的席位") });
     await seatToggle.click();

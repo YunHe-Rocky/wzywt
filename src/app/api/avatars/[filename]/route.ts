@@ -1,36 +1,25 @@
 import { withRequestCapacity } from "@/lib/request-capacity";
+import { apiErrorResponse } from "@/lib/api-errors";
+import { requireAuth } from "@/lib/auth";
+import { readCurrentAvatar } from "@/features/profile/server/avatar-reader";
+
 export const dynamic = "force-dynamic";
 
-import { NextRequest, NextResponse } from "next/server";
-import { readFile } from "fs/promises";
-import { join } from "path";
-import { getAvatarDirectory } from "@/features/profile/server/avatar-storage";
-
-async function handleGET(req: NextRequest, props: { params: Promise<{ filename: string }> }) {
-  const params = await props.params;
-  const filename = params.filename;
-  if (!/^\d+_\d+\.(?:jpg|png|webp)$/.test(filename)) {
-    return NextResponse.json({ error: "非法文件名" }, { status: 400 });
-  }
-
-  let buffer: Buffer;
+async function handleGET(request: Request, props: { params: Promise<{ filename: string }> }) {
   try {
-    buffer = await readFile(join(getAvatarDirectory(), filename));
+    await requireAuth();
+    const { filename } = await props.params;
+    const { bytes, mime } = await readCurrentAvatar(filename);
+    return new Response(bytes, {
+      headers: {
+        "Content-Type": mime,
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+      },
+    });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return NextResponse.json({ error: "文件不存在" }, { status: 404 });
-    }
-    throw error;
+    return apiErrorResponse(error, { request, useCase: "profile.avatar.read" });
   }
-  const ext = filename.split(".").pop();
-  const contentType = ext === "webp" ? "image/webp" : ext === "png" ? "image/png" : "image/jpeg";
-
-  return new NextResponse(Uint8Array.from(buffer), {
-    headers: {
-      "Content-Type": contentType,
-      "Cache-Control": "public, max-age=86400, immutable",
-    },
-  });
 }
 
 export const GET = withRequestCapacity(handleGET);

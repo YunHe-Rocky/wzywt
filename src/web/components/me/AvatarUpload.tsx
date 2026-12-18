@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Image from "next/image";
 import { uploadAvatar } from "@/features/profile/client/api";
 import {
   AvatarPreparationError,
@@ -50,29 +51,28 @@ export function AvatarUpload({ avatar, username, size = 80, onUpdated }: Props) 
   }
 
   return (
-    <div className="flex flex-col items-center gap-2">
+    <div className="dossier-avatar">
       <button
         onClick={() => inputRef.current?.click()}
         disabled={uploading}
         type="button"
         aria-label={avatar ? "更换头像" : "设置头像"}
-        className="relative rounded-full overflow-hidden border-2 border-gold/20 hover:border-gold/50 transition-all disabled:opacity-50"
+        className="dossier-portrait"
         style={{ width: size, height: size }}
       >
         {avatarUrl ? (
-          <img
+          <Image
             src={avatarUrl}
             alt={username}
+            width={size}
+            height={size}
+            unoptimized
             className="w-full h-full object-cover"
             onError={() => { setImgError(true); }}
           />
-        ) : null}
-        <span
-          className={`w-full h-full flex items-center justify-center font-bold bg-blue/8 text-[#4488f0] ${avatarUrl ? "hidden" : ""}`}
-          style={{ fontSize: size * 0.4 }}
-        >
-          {username[0]}
-        </span>
+        ) : (
+          <span style={{ fontSize: size * 0.45 }}>{Array.from(username)[0]}</span>
+        )}
         {uploading && (
           <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
             <svg className="animate-spin w-5 h-5 text-white" fill="none" viewBox="0 0 24 24">
@@ -86,12 +86,12 @@ export function AvatarUpload({ avatar, username, size = 80, onUpdated }: Props) 
       <button
         type="button"
         disabled={uploading}
-        className="text-[11px] text-text-muted cursor-pointer bg-transparent border-0 p-1 disabled:opacity-50"
+        className="dossier-upload"
         onClick={() => inputRef.current?.click()}
       >
         {uploading ? "处理中..." : "更换头像"}
       </button>
-      {error && <span className="text-[11px] text-red">{error}</span>}
+      {error && <span role="alert" className="text-xs text-red">{error}</span>}
     </div>
   );
 }

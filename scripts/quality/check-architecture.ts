@@ -104,18 +104,14 @@ async function checkClientServerImports(): Promise<string[]> {
 
 async function checkApiRouteDataAccess(): Promise<string[]> {
   const baseline = JSON.parse(await readFile("scripts/quality/architecture-route-db-baseline.json", "utf8")) as unknown;
-  if (!Array.isArray(baseline) || baseline.some((item) => typeof item !== "string")) return ["scripts/quality/architecture-route-db-baseline.json: invalid baseline"];
-  const expected = new Set(baseline as string[]);
+  if (!Array.isArray(baseline) || baseline.length) return ["API routes must not have Prisma access exceptions"];
   const files = (await listSourceFiles("src/app/api")).filter((file) => file.endsWith(`${sep}route.ts`));
   const actual = new Set<string>();
   for (const file of files) {
     const imports = importedModules(await readFile(file, "utf8"), file);
     if (imports.some((specifier) => specifier === "@/lib/db" || specifier === "@prisma/client" || (specifier.startsWith(".") && resolve(dirname(file), specifier) === resolve("src/lib/db")))) actual.add(normalized(file));
   }
-  return [
-    ...[...actual].filter((path) => !expected.has(path)).map((path) => `${path}: API route adds direct Prisma/database access; move the use case to features/server`),
-    ...[...expected].filter((path) => !actual.has(path)).map((path) => `scripts/quality/architecture-route-db-baseline.json: remove resolved route debt "${path}"`),
-  ];
+  return [...actual].map((path) => `${path}: API route adds direct Prisma/database access; move the use case to features/server`);
 }
 
 async function checkCronEntry(): Promise<string[]> {

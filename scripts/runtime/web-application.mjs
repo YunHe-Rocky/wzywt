@@ -1,3 +1,4 @@
+import { startYunaxis } from "../../src/lib/yunaxis-client.mjs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
@@ -61,14 +62,23 @@ export async function startWeb(args = process.argv.slice(2)) {
   await app.prepare();
   handler = trustedRequestHandler(app.getRequestHandler(), { proxies, secret });
   // Next installs its own HMR upgrade handling when given httpServer.
-  await new Promise((resolveStart, reject) => {
-    server.once("error", reject);
-    server.listen(port, hostname, resolveStart);
-  });
+  let disconnect;
+  try {
+    disconnect = await startYunaxis();
+    await new Promise((resolveStart, reject) => {
+      server.once("error", reject);
+      server.listen(port, hostname, resolveStart);
+    });
+  } catch (error) {
+    disconnect?.();
+    await app.close();
+    throw error;
+  }
   let shuttingDown = false;
   async function shutdown() {
     if (shuttingDown) return;
     shuttingDown = true;
+    disconnect();
     const deadline = setTimeout(() => { server.closeAllConnections(); process.exit(1); }, 30_000);
     deadline.unref();
     await new Promise(done => server.close(done));

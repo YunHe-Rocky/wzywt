@@ -5,13 +5,22 @@ import { ServiceError } from "../../src/lib/service-error";
 import { mock } from "node:test";
 import { prisma } from "../../src/lib/db";
 import { PermissionError } from "../../src/lib/permissions";
-import { getTournamentPicksForUser } from "../../src/features/tournaments/server/picks";
+import { assignedSlot, getTournamentPicksForUser, parsePick } from "../../src/features/tournaments/server/picks";
 import { addTemporaryPlayerHeroPowers, kickTournamentMember, leaveTournament, manageTournamentAdministrator } from "../../src/features/tournaments/server/management";
 import { lockExpiredTournaments } from "../../src/features/tournaments/server/lockExpiredTournaments";
 import { listPublicTournaments, listTournamentLobbyForUser } from "../../src/features/tournaments/server/list";
 import { getJoinRoomPreview } from "../../src/features/tournaments/server/room-preview";
 import { resourceScheduler } from "../../src/features/resource-scheduler/server/registry";
 import type { Prisma } from "@prisma/client";
+import { parsePreferences, parsePower } from "../../src/features/profile/server/preferences";
+import { changeAccount, listUsers, listAdminTournaments, removeAccount } from "../../src/features/admin/server/directory";
+import { publishedChangelog } from "../../src/features/announcements/server/service";
+import { listHeroes } from "../../src/features/heroes/server/list";
+import { updateAnnouncement } from "../../src/features/announcements/server/service";
+import { booleanQuery, readJsonObject, singleQuery } from "../../src/lib/request-validation";
+import { ROLES } from "../../src/core/game";
+import { prepareAvatar } from "../../src/features/profile/server/account";
+import { coalesceProbe } from "../../src/features/monitor/readiness";
 
 const registration = parseRegistrationInput({
   username: "  测试用户  ",
@@ -25,6 +34,85 @@ assert.equal(registration.username, "测试用户");
 assert.equal(registration.securityAnswer, "答案");
 assert.throws(() => parseRegistrationInput([]), /注册数据格式错误/);
 assert.throws(() => parseRegistrationInput({ ...registration, confirmPassword: "different" }), /两次密码不一致/);
+
+async function verifyResourceBounds() {
+  let calls = 0;
+  const probe = coalesceProbe(async () => ++calls, 0);
+  const burst = await Promise.all(Array.from({ length: 100 }, () => probe()));
+  assert.equal(calls, 1);
+  assert.ok(burst.every(value => value === 1));
+  assert.equal(await probe(), 2);
+  const failed = coalesceProbe(async () => { throw new Error("probe failed"); });
+  assert.equal(failed(), failed());
+  await assert.rejects(failed(), /probe failed/);
+
+  const { default: sharp } = await import("sharp");
+  const raw = await sharp({ create: { width: 960, height: 480, background: "#286750", channels: 3 } }).png().withMetadata().toBuffer();
+  const form = new FormData();
+  form.set("avatar", "oops");
+  await assert.rejects(() => prepareAvatar(form), /一张/);
+  form.set("avatar", new Blob([new Uint8Array(raw.subarray(0, 12))], { type: "image/png" }), "fake.png");
+  await assert.rejects(() => prepareAvatar(form), /静态图片/);
+  const blob = new Blob([new Uint8Array(raw)], { type: "image/png" });
+  form.set("avatar", blob, "photo.png");
+  const metadata = await sharp(await prepareAvatar(form)).metadata();
+  assert.equal(metadata.width, 512);
+  assert.equal(metadata.height, 256);
+  assert.equal(metadata.format, "webp");
+  assert.equal(metadata.exif, undefined);
+  form.append("avatar", blob, "duplicate.png");
+  await assert.rejects(() => prepareAvatar(form), /一张/);
+}
+
+async function verifyWriteValidation() {
+  const split = { teamRed: [{ userId: 4, assignedRole: "mid" }], teamBlue: [{ userId: 5, roleType: "adc" }] };
+  assert.deepEqual(assignedSlot(split, 4), { team: "red", roleType: "mid" });
+  assert.deepEqual(assignedSlot(split, 5), { team: "blue", roleType: "adc" });
+  for (const invalid of [null, {}, { ...split, teamBlue: split.teamRed }]) {
+    assert.throws(() => assignedSlot(invalid, 4), /唯一/);
+  }
+  for (const invalid of [{}, { heroId: 1.1 }, { heroId: 2147483648 }, { heroId: 1, targetUserId: "4" },
+    { equipIds: [1,1] }, { equipIds: Array.from({ length: 25 }, (_,i) => i + 1) }, { equipIds: [0] }]) {
+    assert.throws(() => parsePick(invalid), ServiceError);
+  }
+  assert.equal(parsePick({ equipIds: Array.from({ length: 24 }, (_,i) => i + 1) }).equipIds?.length, 24);
+  const preferences = ROLES.map((role_type, index) => ({ role_type, preference_rank: index + 1 }));
+  assert.equal(parsePreferences(preferences).length, 5);
+  for (const first of [null, false, {}, preferences[1], { ...preferences[0], role_rank: 11 },
+    { ...preferences[0], preference_rank: 2 }, { ...preferences[0], peak_score: -1 }, { ...preferences[0], userId: 1 }]) {
+    assert.throws(() => parsePreferences([first, ...preferences.slice(1)]), ServiceError);
+  }
+  const power = { roleType: "top", heroName: "中路测试", heroId: 2, powerScore: 5 };
+  assert.deepEqual(parsePower(power), power);
+  for (const rejected of [{ roleType: "guest" }, { heroId: 2147483648 }, { heroName: " " }, { powerScore: true }, { powerScore: 1.2 }]) {
+    assert.throws(() => parsePower({ ...power, ...rejected }), ServiceError);
+  }
+  const json = (data: unknown) => new Request("https://example.com", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+  });
+  await assert.rejects(readJsonObject(json({ banned: true, userId: 9 }), ["banned"]), ServiceError);
+  assert.throws(() => singleQuery(new URLSearchParams("id=1&id=2"), "id"), ServiceError);
+  for (const invalid of ["full=1", "full=yes", "full=", "full=true&full=false"]) {
+    assert.throws(() => booleanQuery(new URLSearchParams(invalid), "full"), ServiceError);
+  }
+  assert.equal(booleanQuery(new URLSearchParams("full=true"), "full"), true);
+  assert.equal(booleanQuery(new URLSearchParams("full=false"), "full"), false);
+  assert.equal(booleanQuery(new URLSearchParams(), "full"), false);
+  for (const slug of ["../draft", "", ".", "ab".repeat(33), 42]) {
+    await assert.rejects(updateAnnouncement(1, { slug, title: "通知", version: "2", content: "变更" }), /公告标识无效/);
+  }
+  await assert.rejects(updateAnnouncement(1, { published: "false" }), /发布状态/);
+  await assert.rejects(changeAccount(1, 1, { banned: true }), ServiceError);
+  await assert.rejects(removeAccount(1, 1), ServiceError);
+  for (const raw of ["0", "1.1", "01", "2abc", "0x10", "2147483647", "1&page=2"]) {
+    const params = new URLSearchParams("page=" + raw);
+    await assert.rejects(listUsers(params), ServiceError);
+    await assert.rejects(listAdminTournaments(params), ServiceError);
+  }
+  await assert.rejects(listHeroes({ heroType: "4abc" }), ServiceError);
+  await assert.rejects(listHeroes({ roleType: "invalid" }), ServiceError);
+  for (const slug of ["", "not/a/slug", "not\\a\\slug", "a".repeat(65)]) await assert.rejects(publishedChangelog(slug), ServiceError);
+}
 
 async function verifyErrorContract(): Promise<void> {
   const response = apiErrorResponse(
@@ -98,6 +186,7 @@ async function verifyTournamentManagementBoundaries(): Promise<void> {
       assert.deepEqual((query as { where: unknown }).where, { tournamentId_userId: { tournamentId: 9, userId: 8 } });
       return member && { ...member, tournament: splitRoom };
     }) },
+    hero: { findMany: mock.fn(async () => [{ heroId: 101, name: "测试英雄" }]) },
     heroPower: {
       findMany: mock.fn(async (_query: unknown) => existing),
       createMany: mock.fn(async (_query: unknown) => ({ count: 1 })),
@@ -268,7 +357,7 @@ async function verifyExpiryRacingSplit(): Promise<void> {
   }
 }
 
-Promise.resolve().then(verifyErrorContract).then(verifyPrivateTournamentPicks).then(verifyTournamentManagementBoundaries).then(verifyLegacySplitRoomPreview).then(verifyLobbyAfterCreateAndJoin).then(verifyExpiryRacingSplit).then(() => console.log("API and use-case contract tests passed.")).catch((error: unknown) => {
+Promise.resolve().then(verifyResourceBounds).then(verifyWriteValidation).then(verifyErrorContract).then(verifyPrivateTournamentPicks).then(verifyTournamentManagementBoundaries).then(verifyLegacySplitRoomPreview).then(verifyLobbyAfterCreateAndJoin).then(verifyExpiryRacingSplit).then(() => console.log("API and use-case contract tests passed.")).catch((error: unknown) => {
   console.error(error);
   process.exitCode = 1;
 });

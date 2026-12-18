@@ -71,6 +71,10 @@ function createLimitedBodyRequest(request: Request, maxBytes: number): Request {
 
 export async function readJsonRequest(request: Request, maxBytes = 256 * 1024): Promise<unknown> {
   try {
+    const type = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+    if (type !== "application/json" && !/^application\/[\w.-]+\+json$/.test(type ?? "")) {
+      throw new ServiceError("UNSUPPORTED_MEDIA_TYPE", "请使用 application/json 提交数据");
+    }
     const text = await createLimitedBodyRequest(request, maxBytes).text();
     if (!text.trim()) throw new ServiceError("VALIDATION_ERROR", "JSON 请求体不能为空");
     return JSON.parse(text) as unknown;
@@ -80,16 +84,49 @@ export async function readJsonRequest(request: Request, maxBytes = 256 * 1024): 
   }
 }
 
-export async function tryReadJsonRequest<T = unknown>(
+export function assertFields(value: unknown, keys: readonly string[]): asserts value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ServiceError("VALIDATION_ERROR", "JSON 请求体必须为对象");
+  }
+  if (Object.keys(value).some(key => !keys.includes(key))) {
+    throw new ServiceError("VALIDATION_ERROR", "包含不支持的字段");
+  }
+}
+
+export async function readJsonObject(request: Request, keys: readonly string[], maxBytes = 4096) {
+  const data = await readJsonRequest(request, maxBytes);
+  assertFields(data, keys);
+  return data;
+}
+
+export function singleQuery(params: URLSearchParams, name: string): string | null {
+  const values = params.getAll(name);
+  if (values.length > 1) throw new ServiceError("VALIDATION_ERROR", "查询参数不能重复");
+  return values[0] ?? null;
+}
+
+export function pagination(params: URLSearchParams, pageSize: number) {
+  const page = parseRouteId(singleQuery(params, "page") ?? "1", "页码");
+  const skip = (page - 1) * pageSize;
+  if (skip > 2_147_483_647) throw new ServiceError("VALIDATION_ERROR", "页码超出范围");
+  return { page, skip };
+}
+
+export function booleanQuery(params: URLSearchParams, name: string): boolean {
+  const value = singleQuery(params, name);
+  if (value === null || value === "false") return false;
+  if (value === "true") return true;
+  throw new ServiceError("VALIDATION_ERROR", "查询参数必须为 true 或 false");
+}
+
+export async function tryReadJsonRequest(
   request: Request,
-  maxBytes = 256 * 1024,
-): Promise<JsonRequestResult<T>> {
+  keys: readonly string[],
+  maxBytes = 4096,
+): Promise<JsonRequestResult<Record<string, unknown>>> {
   try {
-    const value = await readJsonRequest(request, maxBytes);
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-      throw new ServiceError("VALIDATION_ERROR", "JSON 请求体必须为对象");
-    }
-    return { ok: true, value: value as T };
+    const value = await readJsonObject(request, keys, maxBytes);
+    return { ok: true, value };
   } catch (error) {
     const serviceError = error instanceof ServiceError
       ? error
@@ -102,6 +139,9 @@ export async function tryReadJsonRequest<T = unknown>(
 }
 
 export async function readFormDataRequest(request: Request, maxBytes: number): Promise<FormData> {
+  if (request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "multipart/form-data") {
+    throw new ServiceError("UNSUPPORTED_MEDIA_TYPE", "请使用 multipart/form-data 上传文件");
+  }
   try {
     return await createLimitedBodyRequest(request, maxBytes).formData();
   } catch (error) {

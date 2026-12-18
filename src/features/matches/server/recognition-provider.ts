@@ -3,7 +3,10 @@ import { resolveOcrEndpoint } from "@/lib/public-origin";
 import { recognitionFailureMessage, isRetryableRecognitionFailure } from "../recognition-errors";
 
 export class RecognitionProviderError extends ServiceError {
-  constructor(public readonly failureCode: string) {
+  constructor(
+    public readonly failureCode: string,
+    public readonly diagnostic?: { httpStatus: number } | { networkCode: string },
+  ) {
     super(isRetryableRecognitionFailure(failureCode) ? "SERVICE_UNAVAILABLE" : "BUSINESS_VALIDATION_FAILED",
       recognitionFailureMessage(failureCode) ?? "识别失败");
   }
@@ -34,8 +37,9 @@ async function providerFailure(response: Response): Promise<RecognitionProviderE
     : [401, 403].includes(response.status) ? "OCR_AUTH_FAILED"
     : response.status === 413 ? "OCR_IMAGE_TOO_LARGE"
     : [400, 415, 422].includes(response.status) ? "OCR_INPUT_INVALID"
-    : response.status === 429 ? "OCR_BUSY" : "OCR_UNAVAILABLE";
-  return new RecognitionProviderError(code);
+    : response.status === 429 ? "OCR_BUSY"
+    : response.status >= 500 ? "OCR_PROVIDER_FAILED" : "OCR_UNAVAILABLE";
+  return new RecognitionProviderError(code, { httpStatus: response.status });
 }
 
 async function readBoundedJson(response: Response): Promise<unknown> {
@@ -113,6 +117,10 @@ export async function recognizeMatchScreenshots(files: RecognitionProviderFile[]
     }
     if (error instanceof ServiceError) throw error;
     const timedOut = error instanceof DOMException && error.name === "TimeoutError";
-    throw new RecognitionProviderError(timedOut ? "OCR_TIMEOUT" : "OCR_UNAVAILABLE");
+    const cause = error instanceof Error ? error.cause : undefined;
+    const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+    const diagnostic = typeof code === "string" && /^(?:E[A-Z_]{2,24}|UND_ERR_[A-Z_]{2,25})$/.test(code)
+      ? { networkCode: code } : undefined;
+    throw new RecognitionProviderError(timedOut ? "OCR_TIMEOUT" : "OCR_UNAVAILABLE", diagnostic);
   }
 }
