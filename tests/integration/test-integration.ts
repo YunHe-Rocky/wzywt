@@ -9,6 +9,9 @@ import { applyMatchCorrection } from "@/features/matches/server/records";
 import { deleteUserAndOwnedTournaments } from "@/features/users/server/deleteUser";
 import { releaseMediaReservation, reserveMediaUpload } from "@/features/media/server/quota";
 import { ServiceError } from "@/lib/service-error";
+import { addPower, removePower, savePreferences, getPreferences } from "@/features/profile/server/preferences";
+import { publishedChangelog } from "@/features/announcements/server/service";
+import { ROLES } from "@/core/game";
 
 function assertSafeIntegrationDatabase(): void {
   if (process.env.ALLOW_INTEGRATION_TEST_DATABASE !== "1") {
@@ -28,6 +31,7 @@ const prefix = `ci_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
 const tournamentIds: number[] = [];
 const userIds: number[] = [];
 const heroIds: number[] = [];
+let noticeId: number | undefined;
 
 async function main(): Promise<void> {
 assertSafeIntegrationDatabase();
@@ -281,6 +285,48 @@ try {
     },
   });
   heroIds.push(hero.heroId);
+  // Race for the last free slot using only records created by this test.
+  const powerUser = userIds[3];
+  const preferences = ROLES.map((role, index) => ({ role_type: role, preference_rank: index + 1, role_rank: 6 }));
+  await savePreferences(powerUser, preferences);
+  await assert.rejects(savePreferences(powerUser, preferences.map(row => ({ ...row, preference_rank: 1 }))), ServiceError);
+  assert.deepEqual((await getPreferences(powerUser)).preferences.map(row => row.roleType), ROLES);
+  const testHeroes = [hero];
+  for (let n = 1; n < 4; n++) {
+    const created = await prisma.hero.create({ data: {
+      heroId: hero.heroId + n, name: prefix + "_hero" + n, title: "integration", roleType: "mid",
+      imageUrl: "integration.png", skillsJson: "[]",
+    } });
+    testHeroes.push(created);
+    heroIds.push(created.heroId);
+  }
+  const add = (index: number) => addPower(powerUser, {
+    roleType: "mid", heroId: testHeroes[index].heroId, heroName: "ignored", powerScore: 5000,
+  });
+  const savedPower = await add(0);
+  assert.equal(savedPower.heroName, hero.name);
+  await assert.rejects(add(0), (error: unknown) => error instanceof ServiceError && error.status === 409);
+  await assert.rejects(removePower(userIds[4], savedPower.id), (error: unknown) => error instanceof ServiceError && error.status === 404);
+  await add(1);
+  const attempts = await Promise.allSettled([add(2), add(3)]);
+  assert.equal(attempts.filter(result => result.status === "fulfilled").length, 1, "only one request may take slot three");
+  for (const result of attempts) if (result.status === "rejected") {
+    assert.ok(result.reason instanceof ServiceError && [400, 409].includes(result.reason.status));
+  }
+  assert.equal(await prisma.heroPower.count({ where: { userId: powerUser, roleType: "mid" } }), 3);
+  await removePower(powerUser, savedPower.id);
+  assert.equal(await prisma.heroPower.count({ where: { userId: powerUser, roleType: "mid" } }), 2);
+
+  const notice = await prisma.announcement.create({ data: {
+    title: prefix, version: "v1", brief: "test", content: prefix, slug: prefix, published: false,
+  } });
+  noticeId = notice.id;
+  await assert.rejects(publishedChangelog(prefix), (error: unknown) => error instanceof ServiceError && error.status === 404);
+  await prisma.announcement.update({ where: { id: notice.id }, data: { published: true } });
+  const published = await publishedChangelog(prefix);
+  assert.ok(published.content?.includes(prefix));
+  console.log("Role ordering, cross-account denial, concurrent hero limits and publication visibility passed.");
+
   const heroPlayer = await prisma.matchPlayer.update({
     where: { id: bluePlayer.id },
     data: { heroId: hero.heroId, heroName: hero.name },
@@ -373,6 +419,9 @@ try {
 
   console.log("Capacity, split, match state/correction/account lifecycle, combat post, and tactic integration tests passed.");
 } finally {
+  if (noticeId !== undefined) await prisma.announcement.deleteMany({ where: { id: noticeId, slug: prefix } });
+  await prisma.heroPower.deleteMany({ where: { userId: { in: userIds } } });
+  await prisma.rolePreference.deleteMany({ where: { userId: { in: userIds } } });
   await prisma.combatPost.deleteMany({ where: { title: { startsWith: prefix } } });
   await prisma.adminOperation.deleteMany({ where: { tournamentId: { in: tournamentIds } } });
   await prisma.internalMatch.deleteMany({ where: { tournamentId: { in: tournamentIds } } });

@@ -1,3 +1,4 @@
+import { ServiceError } from "@/lib/service-error";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
@@ -9,7 +10,8 @@ import {
 
 async function getUniqueSlug(base: string, excludeId?: number): Promise<string> {
   for (let suffix = 1; suffix <= 100; suffix++) {
-    const candidate = suffix === 1 ? base : `${base}-${suffix}`;
+    const ending = suffix === 1 ? "" : `-${suffix}`;
+    const candidate = base.slice(0, 64 - ending.length) + ending;
     const existing = await prisma.announcement.findUnique({
       where: { slug: candidate },
       select: { id: true },
@@ -17,6 +19,32 @@ async function getUniqueSlug(base: string, excludeId?: number): Promise<string> 
     if (!existing || existing.id === excludeId) return candidate;
   }
   return `${base.slice(0, 48)}-${Date.now().toString(36)}`;
+}
+
+function validSlug(slug: string) {
+  return slug.length > 0 && slug.length <= 64 && !/[\\/\p{Cc}]/u.test(slug) && slug !== "." && slug !== "..";
+}
+
+// List and detail use the same publication authority. A withdrawn announcement
+// cannot reappear through an older Markdown file with a matching name.
+export async function publishedChangelog(slug: string | null) {
+  if (slug !== null) {
+    if (!validSlug(slug)) throw new ServiceError("VALIDATION_ERROR", "更新日志标识无效");
+    const entry = await prisma.announcement.findUnique({
+      where: { slug, published: true },
+      select: { title: true, content: true, brief: true, createdAt: true },
+    });
+    if (!entry) throw new ServiceError("NOT_FOUND", "更新日志不存在");
+    const date = entry.createdAt.toISOString().split("T")[0];
+    return { content: [`# ${entry.title}`, "", `**日期**：${date}`, `**概述**：${entry.brief}`, "", entry.content || ""].join("\n") };
+  }
+  const entries = await prisma.announcement.findMany({
+    where: { published: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { title: true, version: true, brief: true, slug: true, createdAt: true },
+  });
+  return { entries: entries.map(({ createdAt, brief, ...entry }) => ({
+    ...entry, date: createdAt.toISOString().split("T")[0], desc: brief,
+  })) };
 }
 
 export async function listAdminAnnouncements() {
@@ -88,6 +116,7 @@ export async function updateAnnouncement(id: number, input: unknown) {
   const requestedSlug = typeof patch.slug === "string" && patch.slug.trim()
     ? patch.slug.trim().slice(0, 64)
     : current.slug;
+  if (!validSlug(requestedSlug)) throw new AnnouncementValidationError("公告标识无效");
   const slug = await getUniqueSlug(requestedSlug, id);
 
   return prisma.announcement.update({

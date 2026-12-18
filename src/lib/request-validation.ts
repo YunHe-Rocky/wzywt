@@ -84,6 +84,27 @@ export async function readJsonRequest(request: Request, maxBytes = 256 * 1024): 
   }
 }
 
+export function assertFields(value: unknown, keys: readonly string[]): asserts value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ServiceError("VALIDATION_ERROR", "JSON 请求体必须为对象");
+  }
+  if (Object.keys(value).some(key => !keys.includes(key))) {
+    throw new ServiceError("VALIDATION_ERROR", "包含不支持的字段");
+  }
+}
+
+export async function readJsonObject(request: Request, keys: readonly string[], maxBytes = 4096) {
+  const data = await readJsonRequest(request, maxBytes);
+  assertFields(data, keys);
+  return data;
+}
+
+export function singleQuery(params: URLSearchParams, name: string): string | null {
+  const values = params.getAll(name);
+  if (values.length > 1) throw new ServiceError("VALIDATION_ERROR", "查询参数不能重复");
+  return values[0] ?? null;
+}
+
 export async function tryReadJsonRequest<T = unknown>(
   request: Request,
   maxBytes = 256 * 1024,

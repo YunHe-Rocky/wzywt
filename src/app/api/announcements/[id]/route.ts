@@ -9,19 +9,21 @@ import {
   isAnnouncementNotFound,
   updateAnnouncement,
 } from "@/features/announcements/server/service";
-import { tryReadJsonRequest } from "@/lib/request-validation";
+import { tryParseRouteId, tryReadJsonRequest } from "@/lib/request-validation";
 
 async function handlePUT(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
   const authorization = await authorizeSuperAdmin();
   const userId = authorization.ok ? authorization.user.userId : 0;
   if (!userId) return NextResponse.json({ error: "无权限" }, { status: 403 });
+  const id = tryParseRouteId(params.id, "公告 ID");
+  if (typeof id !== "number") return id;
 
   const body = await tryReadJsonRequest(req);
   if (!body.ok) return body.response;
   try {
     const updated = await updateAnnouncement(
-      Number(params.id),
+      id,
       body.value,
     );
     return NextResponse.json(updated);
@@ -41,9 +43,11 @@ async function handleDELETE(req: NextRequest, props: { params: Promise<{ id: str
   const authorization = await authorizeSuperAdmin();
   const userId = authorization.ok ? authorization.user.userId : 0;
   if (!userId) return NextResponse.json({ error: "无权限" }, { status: 403 });
+  const id = tryParseRouteId(params.id, "公告 ID");
+  if (typeof id !== "number") return id;
 
   try {
-    await deleteAnnouncement(Number(params.id));
+    await deleteAnnouncement(id);
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof AnnouncementValidationError) {

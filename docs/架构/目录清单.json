@@ -1095,7 +1095,7 @@
     "目录": "src/features/admin/server",
     "分类": "应用源码",
     "生命周期": "源码",
-    "直接文件数": 3,
+    "直接文件数": 5,
     "导读": "src/features/admin/server/导读.md"
   },
   {
@@ -1214,7 +1214,7 @@
     "目录": "src/features/heroes/server",
     "分类": "应用源码",
     "生命周期": "源码",
-    "直接文件数": 7,
+    "直接文件数": 8,
     "导读": "src/features/heroes/server/导读.md"
   },
   {
@@ -1298,7 +1298,7 @@
     "目录": "src/features/profile/server",
     "分类": "应用源码",
     "生命周期": "源码",
-    "直接文件数": 4,
+    "直接文件数": 5,
     "导读": "src/features/profile/server/导读.md"
   },
   {

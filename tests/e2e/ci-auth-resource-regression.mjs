@@ -159,7 +159,13 @@ try {
   await assertPrivateDenied(context.request, logoutLease);
   const protectedPage = await context.request.get(`${baseUrl}${profile.prefix}/me?tab=history`, { maxRedirects: 0 });
   assert.equal(protectedPage.status(), 307);
-  assert.equal(new URL(protectedPage.headers().location).origin, baseUrl);
+  // Local Next can serialize a same-origin Location as a relative reference.
+  const location = protectedPage.headers().location;
+  assert.ok(location, "protected pages must redirect to login");
+  const destination = new URL(location, protectedPage.url());
+  assert.equal(destination.origin, baseUrl);
+  assert.equal(destination.pathname, profile.prefix + "/login");
+  assert.equal(destination.searchParams.get("redirect"), profile.prefix + "/me?tab=history");
 
   await login(page, profile.prefix);
   const afterRelogin = await context.request.get(`${baseUrl}/api/auth/me`);
@@ -200,6 +206,6 @@ try {
   await prisma.user.deleteMany({ where: { username } });
   await prisma.authRateLimit.deleteMany({ where: { scope: "login_account", keyHash: createHash("sha256").update(`login_account:${username}`).digest("hex") } });
 }
-console.log(`${profile.name}: HTTPS proxy, public home, query return, Secure Cookie, refresh, lease recovery, logout, re-login, revoked version and lost cookie passed.`);
+console.log(`${profile.name}: ${new URL(baseUrl).protocol === "https:" ? "HTTPS proxy" : "local HTTP"}, public home, query return, Secure Cookie, refresh, lease recovery, logout, re-login, revoked version and lost cookie passed.`);
 }
 } finally { await prisma.$disconnect(); }
