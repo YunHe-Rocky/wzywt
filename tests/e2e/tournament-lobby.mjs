@@ -171,6 +171,19 @@ async function run(width, mobile) {
     const openRow = getRow(open);
     await openRow.waitFor();
     assert.equal(sessionReads, 1, "header and lobby share one concurrent session read");
+    const contrast = await page.getByRole("button", { name: "打开用户菜单" }).locator('[role="img"]').evaluate(label => {
+      const box = getComputedStyle(label.parentElement);
+      function luminance(rgb) {
+        const [r, g, b] = rgb.match(/\d+/g).slice(0, 3).map(Number).map(value => {
+          const channel = value / 255;
+          return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+        });
+        return .2126 * r + .7152 * g + .0722 * b;
+      }
+      const foreground = luminance(box.color), background = luminance(box.backgroundColor);
+      return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
+    });
+    assert.ok(contrast >= 4.5, "account initials must be legible on the dark masthead");
     const publicList = page.getByRole("region", { name: "公开房间" });
     const myList = page.getByRole("region", { name: "我的房间" });
     assert.deepEqual(await publicList.getByRole("heading", { level: 3 }).allTextContents(), [open, training, full, expired].map(item => item.name));
