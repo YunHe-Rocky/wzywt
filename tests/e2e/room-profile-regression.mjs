@@ -12,6 +12,19 @@ const heroes = [
   { heroId: 104, name: "中路英雄", title: "法师", roleType: "mid", secondaryRoleTypes: [], imageUrl: "/missing-hero.jpg" },
 ].map(h => ({ ...h, id: h.heroId, meta: { ...h, heroType: 1, heroType2: 0, mingge: null }, tags: [] }));
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="gold"/></svg>';
+// A visible lazy <img> can still have no current request. Scroll it into
+// view, then wait for this exact image, including any React replacement.
+async function assertDecoded(locator, scope, path) {
+  await locator.scrollIntoViewIfNeeded();
+  await locator.page().waitForFunction(({ scope, path }) =>
+    Array.from(document.querySelectorAll(`${scope} img`)).some(image =>
+      image.currentSrc === location.origin + path && image.complete && image.naturalWidth > 0
+    ), { scope, path }, { timeout: 10000 });
+  assert.ok(await locator.evaluate(async (image, path) => {
+    await image.decode();
+    return image.currentSrc === location.origin + path && image.complete && image.naturalWidth > 0 && image.naturalHeight > 0;
+  }, path), `expected a decoded image for ${path}`);
+}
 try {
   for (const width of auditWidths([1280, 390, 320])) {
     const mobile = width <= 640;
@@ -67,9 +80,7 @@ try {
     await page.waitForFunction(() => window.__copied === "628319");
     await page.getByRole("button", { name: "确认加入", exact: true }).click();
     const avatar = page.getByRole("list", { name: "参战席位" }).getByRole("img", { name: "test7的头像", exact: true });
-    await avatar.waitFor();
-    await avatar.evaluate(el => el.decode());
-    assert.ok(await avatar.evaluate(el => el.complete && el.naturalWidth > 0));
+    await assertDecoded(avatar, '[aria-label="参战席位"]', '/api/avatars/test7.png');
     await assertViewportBounds(page, 'room-joined');
     await page.goto(`${base}${prefix}/me`);
     await page.getByRole("button", { name: "打开英雄列表", exact: true }).waitFor();
@@ -83,9 +94,7 @@ try {
     assert.equal(await page.getByRole("option", { name: /已有英雄/ }).count(), 0, "saved hero hidden");
     assert.match(await page.getByRole("listbox", { name: "英雄候选列表" }).getByRole("option").first().innerText(), /主路测试/, "primary lane first");
     const portrait = page.getByRole("option", { name: /主路测试/ }).locator("img");
-    await portrait.waitFor();
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('[role="option"] img')).some(img => img.complete && img.naturalWidth > 0));
-    assert.ok(await portrait.evaluate(el => el.complete && el.naturalWidth > 0), "local catalog portrait fallback visible");
+    await assertDecoded(portrait, '[role="option"]', '/heroes/images/103.jpg');
     const bounds = await page.locator("[data-hero-select-dropdown]").boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width, "picker fits viewport");
     if (process.env.E2E_SCREENSHOT_DIR) {
