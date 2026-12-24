@@ -37,6 +37,8 @@ Next.js 15、TypeScript、Tailwind CSS、Prisma/MySQL、Redis、iron-session、P
 
 ## 容器部署
 
+**Rocky Linux 使用 Podman** 时，先看[Podman 首次迁移与升级](docs/运维/容器部署.md#podman-首次迁移与升级)。有旧库时先执行 `prepare`，导入数据库和媒体后再执行 `up`。以下快速启动命令仅用于全新 Docker 环境。
+
 用户配置只有 `.env` 和 `compose.yaml`。Docker Compose 主动读取 `.env`；内部 Node.js 模块处理连接派生、路径约定和启动校验，不需要用户编辑 JavaScript。实施手册见 [容器部署](docs/运维/容器部署.md)。
 
 安装 Docker Desktop（Linux 容器）或 Docker Engine + Compose 2.20+ 后，在项目根目录执行：

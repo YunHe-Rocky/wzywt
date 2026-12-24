@@ -71,7 +71,7 @@
     "docker:verify-media": "node scripts/compose.mjs verify-media",
     "docker:backup": "node scripts/compose.mjs backup",
     "docker:sync-heroes": "node scripts/compose.mjs sync-heroes",
-    "test:compose": "node --test tests/deployment/test-compose.mjs tests/deployment/test-compose-storage.mjs tests/deployment/test-compose-runtime.mjs tests/deployment/runtime-env.test.mjs tests/deployment/test-local-import.mjs",
+    "test:compose": "node --test tests/deployment/test-compose.mjs tests/deployment/test-compose-storage.mjs tests/deployment/test-compose-runtime.mjs tests/deployment/runtime-env.test.mjs tests/deployment/test-local-import.mjs tests/deployment/test-podman.mjs",
     "test:compose:model": "node tests/deployment/test-compose-model.mjs",
     "test:hero-assets": "node --test tests/unit/test-hero-assets.mjs",
     "test:docs": "node --test tests/deployment/test-deployment-docs.mjs",

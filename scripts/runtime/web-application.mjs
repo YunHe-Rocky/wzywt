@@ -4,6 +4,14 @@ import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { socketRequestIp, trustedProxyList, ipProof, assertProxyConfiguration } from "../../src/lib/request-ip.ts";
 
+// Route bundles share these process-wide clients. Close them only after
+// draining HTTP and Next so in-flight uploads can finish their writes.
+export async function releaseWebResources(runtime = globalThis) {
+  runtime.resourceGovernor?.stop();
+  runtime.redis?.disconnect();
+  await runtime.prisma?.$disconnect();
+}
+
 export function trustedRequestHandler(handler, { proxies = "", secret } = {}) {
   if (!secret) throw new Error("IP proof secret is required");
   const trusted = trustedProxyList(proxies);
@@ -83,6 +91,7 @@ export async function startWeb(args = process.argv.slice(2)) {
     deadline.unref();
     await new Promise(done => server.close(done));
     await app.close();
+    await releaseWebResources();
     clearTimeout(deadline);
   }
   process.once("SIGTERM", shutdown);

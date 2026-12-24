@@ -123,8 +123,8 @@ jobs:
         run: npm exec --yes --package=pm2@7.0.4 -- bash tests/deployment/test-deploy.sh --real-pm2
 
   containers:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 35
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
     env:
       DEPLOY_ENVIRONMENT: local
     steps:
@@ -272,10 +272,56 @@ jobs:
           node scripts/deployment/public-entry-smoke.mjs "$CI_LAN_ORIGIN" "ci-$GITHUB_SHA"
       - name: Check login, avatar access and video seeking against restored records
         run: node tests/deployment/verify-restored-media.mjs
+      - name: Migrate legacy SQL and media into Podman, back up and upgrade
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y podman catatonit
+          command -v runc
+          sudo podman --version
+          provider=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')
+          test -x "$provider"
+          engine=(sudo env PODMAN_COMPOSE_PROVIDER="$provider" "$(command -v node)" scripts/compose.mjs)
+          manage() { "${engine[@]}" "$@" --env-file .env.podman.local; }
+          node scripts/compose.mjs down --env-file .env.restore.local
+          node scripts/compose.mjs down
+          umask 077
+          sed -e 's/^CONTAINER_ENGINE=.*/CONTAINER_ENGINE=podman/' \
+              -e 's/^PODMAN_OCI_RUNTIME=.*/PODMAN_OCI_RUNTIME=runc/' \
+              -e 's/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=podman-ci/' \
+              -e 's|^COMPOSE_BACKUP_DIR=.*|COMPOSE_BACKUP_DIR=data/docker-backups/podman-ci|' .env > .env.podman.local
+          src="$CI_LEGACY_MEDIA"
+          manage check
+          manage prepare
+          load=(import-local --database "$src/native.sql" --from "$src/media" --avatars "$src/avatars")
+          manage "${load[@]}" --dry-run
+          manage "${load[@]}" --apply
+          if manage "${load[@]}" --apply > "$src/repeat.log" 2>&1; then exit 1; fi
+          grep -F 'SQL target is not empty' "$src/repeat.log"
+          manage up --verify-media
+          node tests/deployment/verify-restored-media.mjs
+          before=$(sudo podman inspect podman-ci-mysql --format '{{.Id}}')
+          manage backup
+          latest=$(sudo find data/docker-backups/podman-ci -name manifest.json -printf '%h\n' | sort | tail -1)
+          sudo "$(command -v node)" scripts/compose.mjs verify-backup --from "$latest"
+          sudo tar -tzf "$latest/media.tar.gz" | grep -F 'post-videos/2026/12/ab-cd.mp4'
+          sudo tar -tzf "$latest/hero-assets.tar.gz" > "$src/hero-list"
+          sudo grep -q 'Dump completed on' "$latest/database.sql"
+          sed -i 's/^APP_RELEASE_ID=.*/APP_RELEASE_ID=ci-upgraded/' .env.podman.local
+          manage update
+          test "$before" = "$(sudo podman inspect podman-ci-mysql --format '{{.Id}}')"
+          node scripts/deployment/public-entry-smoke.mjs "$CI_LAN_ORIGIN" ci-upgraded
+          node tests/deployment/verify-restored-media.mjs
+          manage down
+          sudo podman volume exists podman-ci_media
+          sudo podman volume exists podman-ci_mysql-data
       - name: Container diagnostics
         if: failure()
         run: |
           node scripts/compose.mjs status
+          if [ -f .env.podman.local ]; then
+            sudo podman ps -a --format '{{.Names}} {{.Status}}'
+          fi
           for container_id in $(docker ps --all --filter label=com.docker.compose.project=wzywt --format '{{.ID}}'); do
             docker logs --tail 100 "$container_id"
           done

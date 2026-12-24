@@ -116,6 +116,38 @@ function manifest(root) {
   return join(backups, readdirSync(backups)[0], "manifest.json");
 }
 
+test("Podman init selects the engine and independent reflinks without replacing the original config", async () => {
+  const f = fixture();
+  const path = join(f.root, ".env.podman.local");
+  await f.manage("init", "--engine", "podman", "--env-file", path);
+  assert.equal(readConfig(path).CONTAINER_ENGINE, "podman");
+  assert.equal(readConfig(path).COMPOSE_BACKUP_REUSE, "reflink");
+  assert.deepEqual(readConfig(join(f.root, ".env")), {});
+  assert.throws(() => parseArguments(["init", "--engine", "remote"]), /engine/);
+});
+
+test("prepare starts only storage and the empty datastores before a first import", async () => {
+  const f = fixture({ running: "" });
+  await f.manage("prepare");
+  const ops = commands(f.calls);
+  assert.ok(ops.some(s => s.endsWith("mysql redis")));
+  assert.ok(ops.some(s => s.endsWith("storage-init")));
+  assert.ok(!ops.some(s => /mysqldump|run .* migrate$|up .* web/.test(s)));
+  await assert.rejects(fixture({ running: "", targetObjects: 1 }).manage("prepare"), /not empty/);
+});
+
+test("backup verification works offline and detects same-length corruption", async () => {
+  const f = fixture();
+  await f.manage("backup");
+  const dir = dirname(manifest(f.root));
+  const n = f.calls.length;
+  await f.manage("verify-backup", "--from", dir);
+  assert.equal(f.calls.length, n);
+  const sql = join(dir, "database.sql");
+  writeFileSync(sql, Buffer.alloc(statSync(sql).size));
+  await assert.rejects(f.manage("verify-backup", "--from", dir), /database.sql/);
+});
+
 test("init creates independent random secrets and refuses to overwrite existing credentials", async () => {
   const f = fixture();
   rmSync(join(f.root, ".env"));

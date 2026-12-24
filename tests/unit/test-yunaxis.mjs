@@ -43,8 +43,13 @@ test("one outstanding read, expiry, invalid replies, rollback and late replies",
   assert.equal(yunaxisBudget(), null);
 });
 
-test("Web and Cron only tighten local limits, preserve active slots and recover on disconnect", async t => {
-  const governor = new ResourceGovernor();
+// The machine may itself be under pressure while building an image. Exercise
+// both local budgets explicitly so disconnect never masks a genuine local cap.
+for (const used of [0.25, 0.9]) test("YunAxis disconnect respects local memory usage " + used, async t => {
+  const total = 4 * 1024 ** 3, available = Math.round(total * (1 - used));
+  const governor = new ResourceGovernor({ capacity: () => ({
+    total, available, used: total - available, hostTotal: total, hostAvailable: available, source: "host",
+  }) });
   const stop = pollYunaxis({ read: async () => sample });
   t.after(() => { stop(); governor.stop(); });
   await tick();
@@ -55,9 +60,16 @@ test("Web and Cron only tighten local limits, preserve active slots and recover 
   assert.equal(governor.snapshot().effectiveScale, 0.25);
   stop();
   const third = governor.acquireRequest();
-  assert.ok(third);
-  assert.equal(governor.snapshot().activeRequests, 3);
-  first(); second(); third();
+  if (used === 0.25) {
+    assert.ok(third);
+    assert.equal(governor.snapshot().activeRequests, 3);
+    third();
+  } else {
+    assert.equal(third, null);
+    assert.equal(governor.snapshot().effectiveScale, 0.25);
+    assert.equal(governor.snapshot().activeRequests, 2);
+  }
+  first(); second();
   assert.equal(governor.snapshot().activeRequests, 0);
 });
 
