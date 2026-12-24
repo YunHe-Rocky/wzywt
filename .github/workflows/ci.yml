@@ -56,7 +56,7 @@ jobs:
       - run: npx prisma generate
       - run: npx prisma validate
       - run: npx prisma migrate deploy
-      - run: rg --files scripts tests -g '*.sh' -0 | xargs -0 -n1 bash -n
+      - run: git ls-files -z -- 'scripts/*.sh' 'tests/*.sh' | xargs -0 -r -n1 bash -n
       - run: node --check scripts/quality/check-shell-line-endings.mjs && node --check scripts/deployment/deploy-env.mjs && node --check scripts/deployment/inspect-deploy-host.mjs && node --check scripts/deployment/inspect-runtime-services.mjs && node --check tests/deployment/run-deploy-tests.mjs && node --check scripts/deployment/verify-deploy-state.mjs && node --check scripts/maintenance/media-manifest.mjs
       - name: Shared local and CI checks
         run: npm run check
