@@ -12,6 +12,7 @@ type Member = SplitResult["teamRed"][number];
 
 interface LineupProps {
   tournamentId: number;
+  pendingWrites: ReadonlyMap<number, Promise<void>>;
   splitResult: SplitResult;
   players: PlayerInfo[];
   currentUserId?: number;
@@ -29,7 +30,7 @@ const teamLabels = { red: "红队", blue: "蓝队" };
 
 function LineupPerson({ player, currentUserId }: { player?: LineupPlayer; currentUserId?: number }) {
   if (!player) return <span className="room-empty-slot">空位</span>;
-  return <div className="room-lineup-person">
+  return <div className="room-lineup-person" data-self={player.userId === currentUserId}>
     <UserAvatar avatar={player.avatar} name={player.name} size={30} />
     <div>
       <span className="room-player-name">{player.name}</span>
@@ -54,7 +55,7 @@ function selectWithKeyboard(event: KeyboardEvent<HTMLButtonElement>, index: numb
   event.currentTarget.parentElement?.querySelectorAll("button")[position]?.focus();
 }
 
-export function TournamentLineupPanel({ tournamentId, splitResult, players, currentUserId, canReadPicks }: LineupProps) {
+export function TournamentLineupPanel({ tournamentId, splitResult, players, currentUserId, canReadPicks, pendingWrites }: LineupProps) {
   const [selectedLane, setSelectedLane] = useState<Lane>(() => {
     const slot = [...splitResult.teamRed, ...splitResult.teamBlue].find(member => member.userId === currentUserId);
     return ROLES.find(lane => lane === (slot?.assignedRole ?? slot?.roleType)) ?? "mid";
@@ -64,7 +65,9 @@ export function TournamentLineupPanel({ tournamentId, splitResult, players, curr
   useEffect(() => {
     if (!canReadPicks) return;
     let active = true;
-    void getTournamentPicks(tournamentId).then(({ ok, data }) => {
+    void Promise.all(pendingWrites.values()).then(async () => {
+      if (!active) return;
+      const { ok, data } = await getTournamentPicks(tournamentId);
       if (!active || !ok || !Array.isArray(data.picks)) return;
       const names = new Map<number, string>();
       for (const pick of data.picks) {
@@ -75,7 +78,7 @@ export function TournamentLineupPanel({ tournamentId, splitResult, players, curr
       setHeroes(names);
     }).catch(() => { /* The split roster is still available when picks cannot be read. */ });
     return () => { active = false; };
-  }, [tournamentId, canReadPicks]);
+  }, [tournamentId, canReadPicks, pendingWrites]);
 
   function playerOnLane(team: Member[], lane: Lane): LineupPlayer | undefined {
     const slot = team.find(member => (member.assignedRole ?? member.roleType) === lane);
@@ -124,7 +127,15 @@ export function TournamentLineupPanel({ tournamentId, splitResult, players, curr
       <tbody>
         {ROLES.map(lane => <tr key={lane} data-selected={selectedLane === lane}>
           <td><LineupPerson player={playerOnLane(splitResult.teamRed, lane)} currentUserId={currentUserId} /></td>
-          <th scope="row"><span className="room-lane"><ArenaIcon name={lane} width="16" height="16" />{ROLE_LABELS[lane]}</span></th>
+          <th scope="row">
+            <button type="button" className="room-lane" aria-pressed={selectedLane === lane} aria-controls="room-lane-duel"
+              aria-label={`查看${ROLE_LABELS[lane]}对位`} onClick={() => {
+                setSelectedLane(lane);
+                document.getElementById("room-lane-duel")?.scrollIntoView({ block: "nearest" });
+              }}>
+              <ArenaIcon name={lane} width="16" height="16" />{ROLE_LABELS[lane]}
+            </button>
+          </th>
           <td><LineupPerson player={playerOnLane(splitResult.teamBlue, lane)} currentUserId={currentUserId} /></td>
         </tr>)}
       </tbody>

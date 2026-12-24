@@ -1,10 +1,10 @@
 "use client";
 
-import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
+import { PRESET_QUESTIONS, AUTH_PASSWORD_MIN_LENGTH, AUTH_USERNAME_MIN_LENGTH, passwordValidationError } from "@/features/auth/model";
 import { useToast } from "@/web/components/ui/Toast";
 import { FeaturePortal } from "@/web/components/ui/FeaturePortal";
 import { GlassShatter } from "./GlassShatter";
@@ -15,12 +15,6 @@ import {
   resetPassword,
   submitAuthentication,
 } from "@/features/auth/client/api";
-
-const PRESET_QUESTIONS = [
-  "你的出生城市是？", "你母亲的名字是？", "你父亲的名字是？",
-  "你第一只宠物的名字是？", "你最喜欢的电影角色是？",
-  "你的小学名称是？", "你最好的朋友的名字是？", "你的座右铭是？",
-];
 
 const EyeIcon = ({ open }: { open: boolean }) => (
   <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -38,9 +32,33 @@ const EyeIcon = ({ open }: { open: boolean }) => (
   </svg>
 );
 
-const inputClass = "auth-input account-input";
-const labelClass = "account-label";
-const submitClass = "account-submit";
+interface PasswordFieldProps {
+  id: string;
+  label: string;
+  value: string;
+  placeholder: string;
+  onChange: (value: string) => void;
+}
+
+function PasswordField({ id, label, value, placeholder, onChange }: PasswordFieldProps) {
+  const [visible, setVisible] = useState(false);
+  const current = id === "password";
+  return (
+    <div>
+      <label htmlFor={id} className="account-label">{label}</label>
+      <div className="account-secret">
+        <input type={visible ? "text" : "password"} id={id} name={id.replace(/^forgot-/, "")}
+          autoComplete={current ? "current-password" : "new-password"}
+          placeholder={placeholder} value={value} required minLength={AUTH_PASSWORD_MIN_LENGTH}
+          onChange={event => onChange(event.target.value)} className="auth-input account-input" />
+        <button type="button" onClick={() => setVisible(!visible)} aria-controls={id}
+          aria-label={`${visible ? "隐藏" : "显示"}${label}`}>
+          <EyeIcon open={visible} />
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
@@ -55,7 +73,6 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
 
   // Register
   const [securityQuestion, setSecurityQuestion] = useState("");
@@ -65,54 +82,14 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
 
   // Forgot password
   const [showForgot, setShowForgot] = useState(false);
-  const [forgotStep, setForgotStep] = useState<1 | 2 | 3>(1);
-  const [forgotUsername, setForgotUsername] = useState("");
-  const [forgotQuestion, setForgotQuestion] = useState("");
-  const [forgotAnswer, setForgotAnswer] = useState("");
-  const [forgotResetToken, setForgotResetToken] = useState("");
-  const [forgotPassword, setForgotPassword] = useState("");
-  const [forgotConfirm, setForgotConfirm] = useState("");
-  const [forgotError, setForgotError] = useState("");
-  const [forgotLoading, setForgotLoading] = useState(false);
-  const [showForgotPw, setShowForgotPw] = useState(false);
   const [shatterRedirect, setShatterRedirect] = useState<string | null>(null);
   const didNavigateRef = useRef(false);
   const initialAuthCheckRef = useRef<AbortController | null>(null);
-  const forgotModalRef = useRef<HTMLDivElement>(null);
-  const forgotUserRef = useRef<HTMLInputElement>(null);
-  const forgotAnswerRef = useRef<HTMLInputElement>(null);
-  const forgotNewPwRef = useRef<HTMLInputElement>(null);
-
-  // Focus management and Esc for forgot password modal
-  useEffect(() => {
-    if (!showForgot) return;
-    setTimeout(() => {
-      if (forgotStep === 1) forgotUserRef.current?.focus();
-      else if (forgotStep === 2) forgotAnswerRef.current?.focus();
-      else forgotNewPwRef.current?.focus();
-    }, 100);
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { setShowForgot(false); return; }
-      if (e.key === "Tab" && forgotModalRef.current) {
-        const focusable = forgotModalRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [showForgot, forgotStep]);
+  const forgotButtonRef = useRef<HTMLButtonElement>(null);
+  const closeRecovery = useCallback(() => {
+    setShowForgot(false);
+    forgotButtonRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -139,7 +116,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   }, [router, shatterRedirect]);
 
   async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault(); setError(""); setLoading(true);
+    e.preventDefault();
+    if (loading) return;
+    setError(""); setLoading(true);
     initialAuthCheckRef.current?.abort();
     initialAuthCheckRef.current = null;
     const body: Record<string, string> = { username, password };
@@ -181,246 +160,208 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     }
   }
 
-  async function lookupQuestion() {
-    if (!forgotUsername) { setForgotError("请输入用户名"); return; }
-    setForgotLoading(true); setForgotError("");
-    const { ok, data } = await getSecurityQuestion(forgotUsername);
-    setForgotLoading(false);
-    if (!ok || !data.question) { setForgotError(data.error || "查询失败"); return; }
-    setForgotQuestion(data.question); setForgotStep(2);
-  }
-
-  async function verifyAndReset() {
-    if (!forgotAnswer) { setForgotError("请输入安全答案"); return; }
-    if (forgotPassword.length < 11) { setForgotError("密码至少11位"); return; }
-    if (forgotPassword !== forgotConfirm) { setForgotError("两次密码不一致"); return; }
-    setForgotLoading(true); setForgotError("");
-    const { ok, data } = await resetPassword({
-      resetToken: forgotResetToken,
-      newPassword: forgotPassword,
-      confirmPassword: forgotConfirm,
-    });
-    setForgotLoading(false);
-    if (!ok) { setForgotError(data.error || "重置失败"); return; }
-    success("密码已重置，请登录");
-    setShowForgot(false); setForgotStep(1); setForgotUsername(""); setForgotQuestion("");
-    setForgotAnswer(""); setForgotPassword(""); setForgotConfirm(""); setForgotError("");
-  }
-
   const title = mode === "login" ? "登录" : "注册";
   const switchText = mode === "login" ? "没有账号？前往注册" : "已有账号？返回登录";
   const switchPath = mode === "login" ? "/register" : "/login";
   const switchHref = prefix + switchPath + (requestedRedirect ? `?redirect=${encodeURIComponent(redirect)}` : "");
 
+  const returningToRoom = redirect.endsWith("#join-room") || /^\/(m\/)?tournaments\/\d+(?:[?#]|$)/.test(redirect);
+
   return (
     <div className="auth-scene account-edition">
       <header className="account-masthead">
-        <Link href={prefix || "/"} className="account-wordmark"><span className="edition-seal" aria-hidden="true" />王者演武堂</Link>
-        <Link href={prefix || "/"} className="account-back"><ArenaIcon name="home" width="16" height="16" />返回首页</Link>
+        {/* A sign-in can replace the session and redirect immediately. Avoid
+            speculative requests under the outgoing session on WebKit. */}
+        <Link prefetch={false} href={prefix || "/"} className="account-wordmark"><span className="edition-seal" aria-hidden="true" />王者演武堂</Link>
+        <Link prefetch={false} href={prefix || "/"} className="account-back"><ArenaIcon name="home" width="16" height="16" />返回首页</Link>
       </header>
-      <div className="account-spread">
-      {checking ? (
-        <div className="skeleton account-loading" role="status" aria-label="正在检查登录状态" />
-      ) : (
-        <section className="auth-card account-form-sheet" aria-labelledby="account-title">
-          <h1 id="account-title">{title}</h1>
-          <form onSubmit={handleSubmit} className="account-form">
-            <div>
-              <label htmlFor="username" className={labelClass}>召唤师名称</label>
-              <input type="text" id="username" name="username" autoComplete="username" placeholder="请输入召唤师名称" value={username}
-                onChange={e => setUsername(e.target.value)} required minLength={2} className={inputClass} />
+      <div className="account-spread" data-mode={mode}>
+        {checking ? (
+          <div className="skeleton account-loading" role="status" aria-label="正在检查登录状态" />
+        ) : (
+          <section className="auth-card account-form-sheet" aria-labelledby="account-title">
+            <div className="account-heading">
+              <h1 id="account-title">{title}</h1>
+              <Link prefetch={false} href={switchHref}>{switchText}</Link>
             </div>
-
-            {/* Password */}
-            <div>
-              <label htmlFor={mode === "register" ? "new-password" : "password"} className={labelClass}>密码</label>
-              <div className="relative">
-                <input type={showPassword ? "text" : "password"} id={mode === "register" ? "new-password" : "password"}
-                  name={mode === "register" ? "new-password" : "password"}
-                  autoComplete={mode === "register" ? "new-password" : "current-password"}
-                  placeholder={mode === "register" ? "至少 11 位" : "请输入密码"}
-                  value={password} onChange={e => setPassword(e.target.value)} required minLength={11} className={`${inputClass} pr-10`} />
-                <button type="button" onClick={() => setShowPassword(!showPassword)}
-                  className={`absolute right-0 top-0 bottom-0 w-10 flex items-center justify-center bg-transparent border-none cursor-pointer ${showPassword ? "text-gold" : "text-text-muted"}`}
-                  aria-label={showPassword ? "隐藏密码" : "显示密码"}>
-                  <EyeIcon open={showPassword} />
-                </button>
+            {returningToRoom && (
+              <p className="account-invite"><ArenaIcon name="ticket" width={18} height={18} />{title}后继续查看房间</p>
+            )}
+            <form onSubmit={handleSubmit} className="account-form" aria-busy={loading}>
+              <div>
+                <label htmlFor="username" className="account-label">召唤师名称</label>
+                <input type="text" id="username" name="username" autoComplete="username" placeholder="请输入召唤师名称"
+                  value={username} onChange={e => setUsername(e.target.value)} required
+                  minLength={AUTH_USERNAME_MIN_LENGTH} className="auth-input account-input" />
               </div>
-            </div>
-
-            {mode === "register" && (
-              <>
-                <div>
-                  <label htmlFor="confirm-password" className={labelClass}>确认密码</label>
-                  <div className="relative">
-                    <input type={showPassword ? "text" : "password"} id="confirm-password" name="confirm-password" autoComplete="new-password"
-                      placeholder="再次输入密码" value={confirmPassword}
-                      onChange={e => setConfirmPassword(e.target.value)} required minLength={11} className={`${inputClass} pr-10`} />
-                    <button type="button" onClick={() => setShowPassword(!showPassword)}
-                      aria-label={showPassword ? "隐藏确认密码" : "显示确认密码"}
-                      className={`absolute right-0 top-0 bottom-0 w-10 flex items-center justify-center bg-transparent border-none cursor-pointer ${showPassword ? "text-gold" : "text-text-muted"}`}>
-                      <EyeIcon open={showPassword} />
-                    </button>
-                  </div>
-                </div>
+              <div className="account-passwords">
+                <PasswordField id={mode === "register" ? "new-password" : "password"}
+                  label="密码" value={password} onChange={setPassword}
+                  placeholder={mode === "register" ? `至少 ${AUTH_PASSWORD_MIN_LENGTH} 位` : "请输入密码"} />
+                {mode === "register" && (
+                  <PasswordField id="confirm-password" label="确认密码" value={confirmPassword}
+                    placeholder="再次输入密码" onChange={setConfirmPassword} />
+                )}
+              </div>
+              {mode === "register" && (
                 <div className="account-security-fields">
                   <div>
-                    <label htmlFor="security-question" className={labelClass}>安全问题</label>
+                    <label htmlFor="security-question" className="account-label">安全问题</label>
                     <div className="account-question-select">
-                      <select id="security-question" name="security-question" value={securityQuestion} onChange={e => setSecurityQuestion(e.target.value)} required className={`${inputClass} cursor-pointer`}>
+                      <select id="security-question" name="security-question" value={securityQuestion}
+                        onChange={e => setSecurityQuestion(e.target.value)} required className="auth-input account-input">
                         <option value="">请选择安全问题</option>
                         {PRESET_QUESTIONS.map(q => <option key={q} value={q}>{q}</option>)}
-                        <option value="__custom__">自定义问题...</option>
+                        <option value="__custom__">自定义问题…</option>
                       </select>
                     </div>
                   </div>
                   {securityQuestion === "__custom__" && (
                     <div>
-                      <label htmlFor="custom-question" className={labelClass}>自定义问题</label>
+                      <label htmlFor="custom-question" className="account-label">自定义问题</label>
                       <input id="custom-question" name="custom-question" placeholder="请输入你的安全问题" value={customQuestion}
-                        onChange={e => setCustomQuestion(e.target.value)} className={inputClass} />
+                        onChange={e => setCustomQuestion(e.target.value)} className="auth-input account-input" />
                     </div>
                   )}
                   <div>
-                    <label htmlFor="security-answer-reg" className={labelClass}>安全答案</label>
+                    <label htmlFor="security-answer-reg" className="account-label">安全答案</label>
                     <input id="security-answer-reg" name="security-answer" autoComplete="off" placeholder="请输入答案" value={securityAnswer}
-                      onChange={e => setSecurityAnswer(e.target.value)} required className={inputClass} aria-describedby="account-security-note" />
+                      onChange={e => setSecurityAnswer(e.target.value)} required className="auth-input account-input" aria-describedby="account-security-note" />
                     <span className="account-note" id="account-security-note">用于找回密码和注销账号验证</span>
                   </div>
                 </div>
-              </>
+              )}
+              {error && <p className="account-error" role="alert">{error}</p>}
+              <button type="submit" disabled={loading} className="account-submit">
+                {loading ? "请稍候…" : title}<ArenaIcon name="arrow" width={18} height={18} />
+              </button>
+            </form>
+            {mode === "login" && (
+              <button ref={forgotButtonRef} className="account-recover-link" type="button"
+                onClick={() => setShowForgot(true)}>忘记密码？</button>
             )}
-
-            {error && (
-              <div className="account-error" role="alert">
-                <p className="m-0 text-[13px] font-medium text-red text-center">{error}</p>
-              </div>
-            )}
-
-            <button type="submit" disabled={loading} className={submitClass}>
-              {loading ? "请稍候..." : title}
-            </button>
-          </form>
-
-          <div className="account-secondary">
-            {mode === "login" ? (
-              <>
-                <button type="button" onClick={() => { setShowForgot(true); setForgotStep(1); setForgotUsername(""); setForgotQuestion(""); setForgotAnswer(""); setForgotResetToken(""); setForgotPassword(""); setForgotConfirm(""); setForgotError(""); }}
-                  className="bg-transparent border-none text-gold-dim font-semibold cursor-pointer text-sm p-0">忘记密码？</button>
-                <Link href={switchHref} className="text-gold-dim font-semibold no-underline">{switchText}</Link>
-              </>
-            ) : (
-              <Link href={switchHref} className="text-gold-dim font-semibold no-underline mx-auto">{switchText}</Link>
-            )}
-          </div>
-        </section>
-      )}
+          </section>
+        )}
         <Link className="account-atlas" href={`${prefix}/heroes`}>
-          <span className="account-atlas-art" aria-hidden="true" />
-          <span>浏览英雄图鉴</span><ArenaIcon name="chevron" width="15" height="15" />
+          <ArenaIcon name="book" width={18} height={18} />浏览英雄图鉴<ArenaIcon name="chevron" width={15} height={15} />
         </Link>
       </div>
-
-      {/* ── 登录过渡 ── */}
-      {shatterRedirect && (
-        <GlassShatter cardSelector=".auth-card" onComplete={finishLoginTransition} />
-      )}
-
-      {/* ── Forgot Password Modal ── */}
-      {showForgot && (
-        <FeaturePortal>
-          <>
-          <div onClick={() => setShowForgot(false)} className="modal-backdrop" aria-hidden="true" />
-          <div ref={forgotModalRef} className="modal-card account-recovery" role="dialog" aria-modal="true" aria-label="找回密码">
-
-            {forgotStep === 1 ? (
-              <>
-                <h3 className="text-lg font-bold text-text text-center mb-1.5">找回密码</h3>
-                <p className="text-[11px] text-text-muted text-center mb-[18px]">输入用户名以验证身份</p>
-                <div className="mb-3.5">
-                  <label htmlFor="forgot-username" className={labelClass}>召唤师名称</label>
-                  <input ref={forgotUserRef} id="forgot-username" name="username" autoComplete="username" placeholder="请输入召唤师名称" value={forgotUsername} onChange={e => setForgotUsername(e.target.value)} className={inputClass} />
-                </div>
-                {forgotError && <p className="text-xs text-red text-center mb-3">{forgotError}</p>}
-                <div className="flex gap-2.5">
-                  <button onClick={() => setShowForgot(false)} className="flex-1 py-2.5 rounded-md border border-border text-[13px] text-text-muted bg-transparent cursor-pointer hover:bg-hover transition-colors">取消</button>
-                  <button onClick={lookupQuestion} disabled={forgotLoading}
-                    className="account-submit flex-1">下一步</button>
-                </div>
-              </>
-            ) : forgotStep === 2 ? (
-              <>
-                <h3 className="text-lg font-bold text-text text-center mb-1.5">验证安全问题</h3>
-                <p className="text-[11px] text-text-muted text-center mb-3.5">账号：<span className="text-gold">{forgotUsername}</span></p>
-                <div className="bg-gold/5 border border-gold/15 rounded-lg p-3 mb-3.5">
-                  <span className="block text-[10px] font-semibold text-gold-dim mb-1">安全问题</span>
-                  <span className="text-[13px] text-text font-medium">{forgotQuestion}</span>
-                </div>
-                <div className="mb-3.5">
-                  <label htmlFor="forgot-answer" className={labelClass}>安全答案</label>
-                  <input ref={forgotAnswerRef} id="forgot-answer" name="security-answer" autoComplete="off" placeholder="请输入答案" value={forgotAnswer} onChange={e => setForgotAnswer(e.target.value)} className={inputClass} />
-                </div>
-                {forgotError && <p className="text-xs text-red text-center mb-3">{forgotError}</p>}
-                <button onClick={async () => {
-                    if (!forgotAnswer) { setForgotError("请输入安全答案"); return; }
-                    setForgotLoading(true); setForgotError("");
-                    const { ok, data } = await resetPassword({
-                      username: forgotUsername,
-                      answer: forgotAnswer,
-                    });
-                    setForgotLoading(false);
-                    if (!ok || typeof data.resetToken !== "string") { setForgotError(data.error || "验证失败"); return; }
-                    setForgotResetToken(data.resetToken);
-                    setForgotStep(3); setForgotError("");
-                  }}
-                  className={submitClass}>继续设置新密码</button>
-                <div className="text-center">
-                  <button onClick={() => setShowForgot(false)} className="bg-transparent border-none text-text-muted text-[11px] cursor-pointer">取消</button>
-                </div>
-              </>
-            ) : (
-              <>
-                <h3 className="text-lg font-bold text-text text-center mb-1.5">重置密码</h3>
-                <p className="text-[11px] text-text-muted text-center mb-[18px]">为 <span className="text-gold">{forgotUsername}</span> 设置新密码</p>
-                <div className="flex flex-col gap-3 mb-[18px]">
-                  <div>
-                    <label htmlFor="forgot-new-password" className={labelClass}>新密码</label>
-                    <div className="relative">
-                      <input ref={forgotNewPwRef} type={showForgotPw ? "text" : "password"} placeholder="至少 11 位" value={forgotPassword}
-                        id="forgot-new-password" name="new-password" autoComplete="new-password"
-                        onChange={e => setForgotPassword(e.target.value)} className={`${inputClass} pr-10`} />
-                      <button type="button" onClick={() => setShowForgotPw(!showForgotPw)}
-                        aria-label={showForgotPw ? "隐藏新密码" : "显示新密码"}
-                        className={`absolute right-0 top-0 bottom-0 w-10 flex items-center justify-center bg-transparent border-none cursor-pointer ${showForgotPw ? "text-gold" : "text-text-muted"}`}>
-                        <EyeIcon open={showForgotPw} />
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <label htmlFor="forgot-confirm-password" className={labelClass}>确认新密码</label>
-                    <div className="relative">
-                      <input id="forgot-confirm-password" name="confirm-password" autoComplete="new-password" type={showForgotPw ? "text" : "password"} placeholder="再次输入" value={forgotConfirm}
-                        onChange={e => setForgotConfirm(e.target.value)} className={`${inputClass} pr-10`} />
-                      <button type="button" onClick={() => setShowForgotPw(!showForgotPw)}
-                        aria-label={showForgotPw ? "隐藏确认新密码" : "显示确认新密码"}
-                        className={`absolute right-0 top-0 bottom-0 w-10 flex items-center justify-center bg-transparent border-none cursor-pointer ${showForgotPw ? "text-gold" : "text-text-muted"}`}>
-                        <EyeIcon open={showForgotPw} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                {forgotError && <p className="text-xs text-red text-center mb-3">{forgotError}</p>}
-                <button onClick={verifyAndReset} disabled={forgotLoading}
-                  className={submitClass}>确认重置</button>
-                <div className="text-center mt-3.5">
-                  <button onClick={() => setShowForgot(false)} className="bg-transparent border-none text-text-muted text-[11px] cursor-pointer">取消</button>
-                </div>
-              </>
-            )}
-          </div>
-          </>
-        </FeaturePortal>
-      )}
+      {shatterRedirect && <GlassShatter cardSelector=".auth-card" onComplete={finishLoginTransition} />}
+      {showForgot && <FeaturePortal><PasswordRecovery onClose={closeRecovery} /></FeaturePortal>}
     </div>
+  );
+}
+
+const recoverySteps = ["找回密码", "验证安全问题", "重置密码"] as const;
+const recoveryActions = ["下一步", "继续设置新密码", "确认重置"] as const;
+
+function PasswordRecovery({ onClose }: { onClose: () => void }) {
+  const { success } = useToast();
+  const [step, setStep] = useState<0 | 1 | 2>(0);
+  const [username, setUsername] = useState("");
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const modal = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    modal.current?.querySelector("input")?.focus();
+  }, [step]);
+
+  useEffect(() => {
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        if (!loading) onClose();
+        return;
+      }
+      if (event.key !== "Tab" || !modal.current) return;
+      const controls = modal.current.querySelectorAll<HTMLElement>("button:enabled, input:enabled");
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!first || !last || !modal.current.contains(document.activeElement)
+        || document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    }
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [loading, onClose]);
+
+  async function advance(event: React.FormEvent) {
+    event.preventDefault();
+    if (loading) return;
+    setLoading(true);
+    setError("");
+    try {
+      if (step === 0) {
+        const { ok, data } = await getSecurityQuestion(username);
+        if (!ok || !data.question) { setError(data.error || "查询失败"); return; }
+        setQuestion(data.question);
+        setStep(1);
+      } else if (step === 1) {
+        const { ok, data } = await resetPassword({ username, answer });
+        if (!ok || typeof data.resetToken !== "string") { setError(data.error || "验证失败"); return; }
+        setResetToken(data.resetToken);
+        setStep(2);
+      } else {
+        const passwordError = passwordValidationError(password);
+        if (passwordError) { setError(passwordError); return; }
+        if (password !== confirm) { setError("两次密码不一致"); return; }
+        const { ok, data } = await resetPassword({ resetToken, newPassword: password, confirmPassword: confirm });
+        if (!ok) { setError(data.error || "重置失败"); return; }
+        success("密码已重置，请登录");
+        onClose();
+      }
+    } catch {
+      setError("网络连接失败，请稍后重试");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <>
+      <div onClick={() => { if (!loading) onClose(); }} className="modal-backdrop" aria-hidden="true" />
+      <div ref={modal} className="modal-card account-recovery" role="dialog" aria-modal="true" aria-label="找回密码">
+        <header aria-live="polite">
+          <h2>{recoverySteps[step]}</h2><span>第 {step + 1} 步，共 3 步</span>
+        </header>
+        <form onSubmit={advance} aria-busy={loading}>
+          {step === 0 ? (
+            <div>
+              <label htmlFor="forgot-username" className="account-label">召唤师名称</label>
+              <input id="forgot-username" name="username" autoComplete="username" placeholder="请输入召唤师名称"
+                value={username} onChange={e => setUsername(e.target.value)} className="account-input" readOnly={loading} required />
+            </div>
+          ) : step === 1 ? (
+            <div>
+              <dl className="account-question">
+                <dt>{username} 的安全问题</dt><dd>{question}</dd>
+              </dl>
+              <label htmlFor="forgot-answer" className="account-label">安全答案</label>
+              <input id="forgot-answer" name="security-answer" autoComplete="off" placeholder="请输入答案"
+                value={answer} onChange={e => setAnswer(e.target.value)} className="account-input" readOnly={loading} required />
+            </div>
+          ) : (
+            <>
+              <p>为 {username} 设置新密码</p>
+              <PasswordField id="forgot-new-password" label="新密码" placeholder={`至少 ${AUTH_PASSWORD_MIN_LENGTH} 位`}
+                value={password} onChange={setPassword} />
+              <PasswordField id="forgot-confirm-password" label="确认新密码" placeholder="再次输入" value={confirm} onChange={setConfirm} />
+            </>
+          )}
+          {error && <p className="account-error" role="alert">{error}</p>}
+          <div className="account-dialog-actions">
+            <button type="button" disabled={loading} className="btn-subtle" onClick={onClose}>取消</button>
+            <button type="submit" disabled={loading} className="btn-primary">{loading ? "请稍候…" : recoveryActions[step]}</button>
+          </div>
+        </form>
+      </div>
+    </>
   );
 }

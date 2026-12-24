@@ -47,8 +47,8 @@ export const joinTournamentByCode = (code: string): Promise<ApiResult<JoinRoomPr
 export const getTournament = (id: string | number, signal?: AbortSignal): Promise<ApiResult<TournamentResponse>> =>
   apiRequest(`/api/tournaments/${id}`, { signal });
 
-export const joinTournament = (id: string | number): Promise<ApiResult<TournamentResponse>> =>
-  apiRequest(`/api/tournaments/${id}/join`, { method: "POST" });
+export const joinTournament = (id: string | number, code?: string): Promise<ApiResult<TournamentResponse>> =>
+  jsonRequest(`/api/tournaments/${id}/join`, "POST", { code });
 
 export const leaveTournament = (id: string | number): Promise<ApiResult<TournamentResponse>> =>
   apiRequest(`/api/tournaments/${id}/leave`, { method: "POST" });

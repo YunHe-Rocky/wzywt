@@ -35,10 +35,21 @@ try {
     form.set("video", new File([movie(seconds)], "test.mp4", { type: "video/mp4" }));
     return new Request("http://localhost/upload", { method: "POST", body: form });
   };
+  const duplicate = await request(2).formData();
+  duplicate.append("title", "second title");
+  await assert.rejects(() => readCombatPostUpload(new Request("http://localhost/upload", { method: "POST", body: duplicate }),
+    "test", 1, async () => undefined), /文本字段无效/);
+  assert.equal((await readdir(root, { recursive: true, withFileTypes: true })).filter(item => item.isFile()).length, 0,
+    "invalid repeated fields must not leave a staged video");
   // The backend must enforce the limit even when the browser is bypassed.
   await assert.rejects(() => readCombatPostUpload(request(301), "test", 1, async () => undefined), /时长/);
   assert.equal((await readdir(root, { recursive: true, withFileTypes: true })).filter(item => item.isFile()).length, 0, "overlong uploads must be removed");
-  const accepted = await readCombatPostUpload(request(300), "test", 1, async () => undefined);
+  const complete = await request(300).formData();
+  complete.set("matchId", "9");
+  complete.set("tournamentId", "7");
+  const accepted = await readCombatPostUpload(new Request("http://localhost/upload", { method: "POST", body: complete }),
+    "test", 1, async () => undefined);
+  assert.deepEqual(accepted.fields, { title: "duration test", content: "duration test", matchId: "9", tournamentId: "7" });
   assert.equal(await storage.exists(accepted.video.key), true);
   await storage.delete(accepted.video.key);
   for (const [mimeType, data, expected] of [["video/mp4", movie(299), 299], ["video/webm", webm(300), 300], ["video/webm", webm(301), 301]] as const) {

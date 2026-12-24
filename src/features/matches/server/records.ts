@@ -9,6 +9,7 @@ import {
 import { requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { PermissionError } from "@/lib/permissions";
+import { assertFields } from "@/lib/request-validation";
 import { ServiceError } from "@/lib/service-error";
 import { requireMatchManager, requireMatchViewer } from "./access";
 
@@ -28,6 +29,12 @@ function parseInteger(value: unknown, label: string, max = 4_294_967_295): numbe
     throw new ServiceError("VALIDATION_ERROR", `${label}必须是 0-${max} 的整数`);
   }
   return value;
+}
+
+function parseRecordId(value: unknown, label: string) {
+  const id = parseInteger(value, label, 2_147_483_647);
+  if (id < 1) throw new ServiceError("VALIDATION_ERROR", `${label}无效`);
+  return id;
 }
 
 function parseDecimal(value: unknown, label: string, max: number): number {
@@ -63,6 +70,7 @@ interface ParsedStats {
 
 function parseStats(value: unknown): ParsedStats {
   if (!isRecord(value)) throw new ServiceError("VALIDATION_ERROR", "玩家战绩字段不完整");
+  assertFields(value, MATCH_STAT_FIELDS);
   return {
     damageDealt: parseInteger(value.damageDealt, "输出伤害"),
     damageTaken: parseInteger(value.damageTaken, "承受伤害"),
@@ -97,13 +105,14 @@ function parseConfirmationPlayers(value: unknown): ParsedConfirmationPlayer[] {
   if (!Array.isArray(value) || value.length !== 10) throw new ServiceError("VALIDATION_ERROR", "必须确认完整 10 名玩家");
   return value.map((item) => {
     if (!isRecord(item)) throw new ServiceError("VALIDATION_ERROR", "玩家确认数据格式错误");
-    const id = parseInteger(item.id, "玩家记录 ID", Number.MAX_SAFE_INTEGER);
-    if (id <= 0) throw new ServiceError("VALIDATION_ERROR", "玩家记录 ID 无效");
+    assertFields(item, ["id", "memberId", "isGuest", "gameNickname", "heroId", "heroName", "roleType", "score", "stats"]);
+    const id = parseRecordId(item.id, "玩家记录 ID");
     if (typeof item.isGuest !== "boolean") throw new ServiceError("VALIDATION_ERROR", "补位标记格式错误");
-    const memberId = item.memberId === null ? null : parseInteger(item.memberId, "成员 ID", Number.MAX_SAFE_INTEGER);
+    const memberId = item.memberId === null ? null : parseRecordId(item.memberId, "成员 ID");
     if (item.isGuest !== (memberId === null)) throw new ServiceError("VALIDATION_ERROR", "补位玩家不能绑定正式成员");
-    const heroId = item.heroId === null || item.heroId === undefined ? null : parseInteger(item.heroId, "英雄 ID", Number.MAX_SAFE_INTEGER);
-    const heroName = typeof item.heroName === "string" && item.heroName.trim() ? item.heroName.trim().slice(0, 64) : null;
+    const heroId = item.heroId === null || item.heroId === undefined ? null : parseRecordId(item.heroId, "英雄 ID");
+    const heroName = item.heroName === null || item.heroName === undefined || item.heroName === ""
+      ? null : parseText(item.heroName, "英雄名称", 1, 64);
     if (heroId === null && heroName === null) throw new ServiceError("VALIDATION_ERROR", "每名玩家必须确认英雄");
     if (!isMatchRoleType(item.roleType)) throw new ServiceError("VALIDATION_ERROR", "实际分路无效");
     return {
@@ -200,7 +209,7 @@ export async function confirmMatchPlayers(tournamentId: number, matchId: number,
 export async function submitMatch(tournamentId: number, matchId: number, input: unknown) {
   const actor = await requireMatchManager(tournamentId, matchId);
   if (!isRecord(input) || !isMatchSide(input.winnerSide)) throw new ServiceError("VALIDATION_ERROR", "胜方无效");
-  const expectedMatchRevision = parseInteger(input.expectedMatchRevision, "比赛修订号", Number.MAX_SAFE_INTEGER);
+  const expectedMatchRevision = parseRecordId(input.expectedMatchRevision, "比赛修订号");
   const winnerSide = input.winnerSide;
   const redTotalKills = parseInteger(input.redTotalKills, "红方总击杀", 65_535);
   const blueTotalKills = parseInteger(input.blueTotalKills, "蓝方总击杀", 65_535);
@@ -281,7 +290,7 @@ export async function createMatchDispute(tournamentId: number, matchId: number, 
   const user = await requireMatchViewer(tournamentId, matchId);
   if (!isRecord(input)) throw new ServiceError("VALIDATION_ERROR", "异议数据格式错误");
   const message = parseText(input.message, "问题描述", 5, 1000);
-  const matchPlayerId = input.matchPlayerId === null || input.matchPlayerId === undefined ? null : parseInteger(input.matchPlayerId, "玩家记录 ID", Number.MAX_SAFE_INTEGER);
+  const matchPlayerId = input.matchPlayerId === null || input.matchPlayerId === undefined ? null : parseRecordId(input.matchPlayerId, "玩家记录 ID");
   const field = input.field === null || input.field === undefined ? null : parseText(input.field, "字段", 1, 64);
   if (field && !DISPUTABLE_FIELDS.has(field)) throw new ServiceError("VALIDATION_ERROR", "异议字段无效");
   const match = await prisma.internalMatch.findFirst({
@@ -334,15 +343,15 @@ export async function correctMatchRecord(matchId: number, input: unknown) {
 export async function applyMatchCorrection(actor: MatchCorrectionActor, matchId: number, input: unknown) {
   if (actor.role !== "admin") throw new PermissionError();
   if (!isRecord(input)) throw new ServiceError("VALIDATION_ERROR", "纠错数据格式错误");
-  const matchPlayerId = parseInteger(input.matchPlayerId, "玩家记录 ID", Number.MAX_SAFE_INTEGER);
+  const matchPlayerId = parseRecordId(input.matchPlayerId, "玩家记录 ID");
   const field = parseText(input.field, "字段", 1, 64);
   if (!DISPUTABLE_FIELDS.has(field)) throw new ServiceError("VALIDATION_ERROR", "纠错字段无效");
   const value = parseCorrectionValue(field, input.value);
   const reason = parseText(input.reason, "修改原因", 5, 500);
   const expectedUpdatedAt = parseDate(input.expectedUpdatedAt, "记录版本");
-  const expectedMatchRevision = parseInteger(input.expectedMatchRevision, "比赛修订号", Number.MAX_SAFE_INTEGER);
+  const expectedMatchRevision = parseRecordId(input.expectedMatchRevision, "比赛修订号");
   if (expectedMatchRevision <= 0) throw new ServiceError("VALIDATION_ERROR", "比赛修订号无效");
-  const disputeId = input.disputeId === null || input.disputeId === undefined ? null : parseInteger(input.disputeId, "异议 ID", Number.MAX_SAFE_INTEGER);
+  const disputeId = input.disputeId === null || input.disputeId === undefined ? null : parseRecordId(input.disputeId, "异议 ID");
   return prisma.$transaction(async (tx) => {
     const player = await tx.matchPlayer.findFirst({
       where: { id: matchPlayerId, matchId },

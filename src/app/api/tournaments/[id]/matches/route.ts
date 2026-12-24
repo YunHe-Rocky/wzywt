@@ -4,7 +4,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { createMatchDraft, listTournamentMatches } from "@/features/matches/server/draft";
 import { apiErrorResponse } from "@/lib/api-errors";
-import { parseRouteId, readJsonRequest } from "@/lib/request-validation";
+import { parseRouteId, readJsonObject } from "@/lib/request-validation";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -20,8 +20,7 @@ async function handleGET(_request: NextRequest, context: Context) {
 async function handlePOST(request: NextRequest, context: Context) {
   try {
     const { id } = await context.params;
-    const body = await readJsonRequest(request);
-    const playedAt = typeof body === "object" && body !== null && "playedAt" in body ? body.playedAt : undefined;
+    const { playedAt } = await readJsonObject(request, ["playedAt"], 1024);
     return NextResponse.json({ match: await createMatchDraft(parseRouteId(id, "赛事 ID"), playedAt) }, { status: 201 });
   } catch (error) {
     return apiErrorResponse(error);

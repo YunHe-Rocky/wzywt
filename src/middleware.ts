@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { parsePublicOrigin, resolveDeploymentEntry } from "@/lib/public-origin";
 import { resourceGovernor } from "@/lib/resource-governor";
 import { randomUUID } from "node:crypto";
-import { externalRequestCost, externalRequestLane } from "@/core/resource-policy";
+import { rejectApiAccess, rejectOverload } from "@/lib/request-admission";
 
 const PUBLIC_PATHS = ["/login", "/register", "/heroes", "/tournaments", "/changelog", "/monitor", "/debug", "/equipment"];
 const PROTECTED_PREFIXES = ["/me", "/admin"];
@@ -17,7 +17,24 @@ function isPublicPath(path: string): boolean {
 function isProtectedPath(path: string): boolean {
   return PROTECTED_PREFIXES.some((p) => matchesPath(path, p));
 }
-const PUBLIC_API = ["/api/health", "/api/auth", "/api/official-news", "/api/announcements", "/api/changelog", "/api/tournaments/public", "/api/heroes", "/api/equipment", "/api/resources"];
+const PUBLIC_READ = new Set([
+  "/api/health", "/api/auth/me", "/api/auth/security-question", "/api/official-news", "/api/announcements",
+  "/api/changelog", "/api/tournaments/public", "/api/heroes", "/api/heroes/watch", "/api/equipment",
+  "/api/resources/data", "/api/resources/leases",
+]);
+const PUBLIC_POST = new Set(["/api/auth/login", "/api/auth/logout", "/api/auth/register", "/api/auth/reset-password"]);
+
+function publicApi(path: string, method: string) {
+  if (method === "GET" || method === "HEAD") {
+    return PUBLIC_READ.has(path) || /^\/api\/(?:heroes|equipment)\/[1-9]\d{0,9}$/.test(path)
+      || /^\/api\/heroes\/assets\/(?:images|skins\/[1-9]\d*)\/[\w.-]+$/.test(path);
+  }
+  // A public lease may be acquired, renewed and released by an anonymous visitor.
+  // The scheduler still checks actor ownership for private leases.
+  return (method === "POST" && PUBLIC_POST.has(path))
+    || (path === "/api/resources/leases" && ["POST", "PATCH", "DELETE"].includes(method));
+}
+
 const STATIC_PREFIXES = ["/_next", "/public", "/art", "/fonts"];
 const STATIC_FILES = new Set(["/favicon.ico", "/robots.txt", "/sitemap.xml"]);
 const SESSION_COOKIE = "wzyt_session";
@@ -54,7 +71,7 @@ function externalRedirect(req: NextRequest, pathname: string, login = false): Ne
   }
 }
 
-function routeRequest(req: NextRequest) {
+function routeRequest(req: NextRequest, requestId: string) {
   const { pathname } = req.nextUrl;
 
   // Allow static files
@@ -64,13 +81,7 @@ function routeRequest(req: NextRequest) {
 
   // Allow API routes (no mobile redirect)
   if (pathname.startsWith("/api/")) {
-    // Auth check for protected APIs
-    if (!PUBLIC_API.some((p) => matchesPath(pathname, p))) {
-      if (!req.cookies.has(SESSION_COOKIE)) {
-        return NextResponse.json({ error: "请先登录" }, { status: 401 });
-      }
-    }
-    return NextResponse.next();
+    return rejectApiAccess(req, requestId, publicApi(pathname, req.method)) ?? NextResponse.next();
   }
 
   // ── Mobile redirect ──
@@ -112,15 +123,12 @@ export function middleware(req: NextRequest) {
   const requestId = randomUUID();
   // Health must remain reachable when ordinary traffic is being shed.
   if (path !== "/api/health" && !STATIC_FILES.has(path) && !STATIC_PREFIXES.some(prefix => matchesPath(path, prefix))) {
-    const cost = externalRequestCost(path, req.method, req.headers.get("content-type") || "");
-    const admission = resourceGovernor.admit(cost, externalRequestLane(path, req.method));
-    if (!admission.allowed) return NextResponse.json({ error: "当前访问繁忙，请稍后重试", code: "RESOURCE_BUSY", requestId }, {
-      status: 503, headers: { "Retry-After": String(admission.retryAfterSeconds), "Cache-Control": "no-store", "x-request-id": requestId },
-    });
+    const denied = rejectOverload(req, requestId);
+    if (denied) return denied;
   }
   const headers = new Headers(req.headers);
   headers.set("x-request-id", requestId);
-  const routed = routeRequest(req);
+  const routed = routeRequest(req, requestId);
   // Pass a trusted generated ID through the middleware continuation only.
   if (routed.headers.get("x-middleware-next") === "1") {
     const response = NextResponse.next({ request: { headers } });
@@ -133,5 +141,10 @@ export function middleware(req: NextRequest) {
 
 export const config = {
   runtime: "nodejs",
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:ico|png|jpg|jpeg|webp|avif|svg|css|js)).*)"],
+  // Next clones the request body before running middleware. The three exact
+  // upload routes run the same admission checks in withUploadCapacity instead.
+  matcher: [
+    "/api/((?!(?:combat-posts|me/avatar|tournaments/[^/]+/matches/[^/]+/screenshots/[^/]+)/?$).*)",
+    "/((?!api(?:/|$)|_next/static|_next/image|favicon.ico|.*\\.(?:ico|png|jpg|jpeg|webp|avif|svg|css|js)).*)",
+  ],
 };

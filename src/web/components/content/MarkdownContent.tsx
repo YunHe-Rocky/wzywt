@@ -1,3 +1,4 @@
+import NextImage from "next/image";
 import React, { Fragment, type ReactNode } from "react";
 
 export interface MarkdownHeading {
@@ -19,7 +20,7 @@ function normalizeContent(content: string): string[] {
 
 function safeUrl(value: string): string | null {
   const trimmed = value.trim();
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  if (/^\/(?![\\/])/.test(trimmed) && !/[\u0000-\u001f\\]/.test(trimmed)) return trimmed;
   try {
     const url = new URL(trimmed);
     return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : null;
@@ -34,7 +35,8 @@ function renderInline(text: string): ReactNode {
     const image = token.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
     if (image) {
       const src = safeUrl(image[2]);
-      return src ? <img key={index} src={src} alt={image[1]} loading="lazy" style={{ maxWidth: "100%" }} /> : image[1];
+      return src ? <NextImage key={index} unoptimized width={960} height={540} src={src} alt={image[1]}
+        loading="lazy" referrerPolicy="no-referrer" style={{ width: "auto", height: "auto", maxWidth: "100%" }} /> : image[1];
     }
     const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (link) {

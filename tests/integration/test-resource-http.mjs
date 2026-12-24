@@ -62,6 +62,19 @@ try {
   assert.equal(live.status, 200, "liveness must remain available after ordinary capacity is exhausted");
   assert.equal((await live.json()).releaseId, "governor-http-fixture");
   await sleep(1_200);
+  const uploadBurst = await Promise.all(Array.from({ length: 9 }, () => fetch(origin + "/api/combat-posts", {
+    method: "POST", headers: { "x-request-id": "untrusted-client-id" },
+  })));
+  const statuses = new Set(uploadBurst.map(response => response.status));
+  assert.deepEqual(statuses, new Set([401, 503]), "the direct upload path must enforce both auth and rate limits");
+  for (const response of uploadBurst) {
+    assert.ok(response.headers.get("x-request-id"));
+    assert.notEqual(response.headers.get("x-request-id"), "untrusted-client-id");
+    const data = await response.json();
+    assert.equal(data.requestId, response.headers.get("x-request-id"));
+    assert.equal(data.code, response.status === 503 ? "RESOURCE_BUSY" : "UNAUTHENTICATED");
+  }
+  await sleep(1_200);
   const mobile = await fetch(`${origin}/login?redirect=%2Fme`, { headers: { "User-Agent": "iPhone Mobile" }, redirect: "manual" });
   assert.equal(mobile.status, 307); assert.equal(new URL(mobile.headers.get("location"), origin).href, `${origin}/m/login?redirect=%2Fme`);
   await mobile.arrayBuffer();
@@ -93,7 +106,7 @@ try {
   assert.ok(output.includes('"event":"process.drain_started"'), "sustained pressure did not start draining");
   assert.ok(output.includes('"event":"process.recycle_requested"'), "drained service did not request a supervised recycle");
   assert.ok(output.includes('"event":"process.boot"'), "startup must be logged before the application imports");
-  console.log(JSON.stringify({ result: "PASS", controlledResourceSamples: true, checks: ["preloaded-boot-log", "real-node-middleware", "bounded-burst", "retry-after-request-id", "reserved-liveness", "local-http", "desktop-mobile-query-redirects", "error-request-correlation", "subscription-isolated-capacity", "subscription-max-age-reconnect", "pressure-drain-recycle"] }));
+  console.log(JSON.stringify({ result: "PASS", controlledResourceSamples: true, checks: ["preloaded-boot-log", "real-node-middleware", "bounded-burst", "direct-upload-admission", "retry-after-request-id", "reserved-liveness", "local-http", "desktop-mobile-query-redirects", "error-request-correlation", "subscription-isolated-capacity", "subscription-max-age-reconnect", "pressure-drain-recycle"] }));
 } finally {
   if (child.exitCode === null && child.signalCode === null) {
     child.kill("SIGTERM");

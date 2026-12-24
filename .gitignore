@@ -41,6 +41,9 @@ yarn-error.log*
 .env.gh_token
 /.env.docker
 /data/docker-backups/
+/data/media/
+/data/avatars/
+*.token
 
 # vercel
 .vercel

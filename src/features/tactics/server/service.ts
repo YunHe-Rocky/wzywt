@@ -18,8 +18,8 @@ function parseText(value: unknown, label: string, min: number, max: number): str
 }
 
 function parseId(value: unknown, label: string): number {
-  const number = typeof value === "string" ? Number(value) : value;
-  if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0) throw new ServiceError("VALIDATION_ERROR", `${label}无效`);
+  const number = typeof value === "string" && /^[1-9]\d*$/.test(value) ? Number(value) : value;
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0 || number > 4_294_967_295) throw new ServiceError("VALIDATION_ERROR", `${label}无效`);
   return number;
 }
 
@@ -224,8 +224,8 @@ function parseCoordinate(value: unknown, label: string): number {
 
 export async function createOwnTacticMarker(tournamentId: number, matchId: number, side: MatchSide, layerId: number, input: unknown) {
   const access = await requireOwnLayer(tournamentId, matchId, side, layerId);
-  if (!isRecord(input) || !["POINT", "TEXT"].includes(String(input.type))) throw new ServiceError("VALIDATION_ERROR", "点位类型无效");
-  const type = String(input.type);
+  if (!isRecord(input) || typeof input.type !== "string" || !["POINT", "TEXT"].includes(input.type)) throw new ServiceError("VALIDATION_ERROR", "点位类型无效");
+  const type = input.type;
   const text = type === "TEXT" ? parseText(input.text, "文字", 1, 120) : null;
   return prisma.tacticMarker.create({
     data: { layerId, ownerMemberId: access.user.userId, type, x: parseCoordinate(input.x, "X"), y: parseCoordinate(input.y, "Y"), text },
@@ -237,9 +237,9 @@ export async function updateOwnTacticMarker(tournamentId: number, matchId: numbe
   if (!access.ownSlot) throw new PermissionError();
   if (!access.canDraw) throw new ServiceError("CONFLICT", "比赛数据已提交，战术板已锁定为只读复盘");
   if (!isRecord(input)) throw new ServiceError("VALIDATION_ERROR", "点位数据格式错误");
-  if (!["POINT", "TEXT"].includes(String(input.type))) throw new ServiceError("VALIDATION_ERROR", "点位类型无效");
+  if (typeof input.type !== "string" || !["POINT", "TEXT"].includes(input.type)) throw new ServiceError("VALIDATION_ERROR", "点位类型无效");
   const revision = parseId(input.expectedRevision, "点位版本");
-  const type = String(input.type);
+  const type = input.type;
   const updated = await prisma.tacticMarker.updateMany({
     where: { id: markerId, ownerMemberId: access.user.userId, revision, layer: { room: { matchId, side } } },
     data: {

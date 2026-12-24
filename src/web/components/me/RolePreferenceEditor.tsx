@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useCallback, useEffect } from "react";
+import { useRef, useCallback, useState } from "react";
+import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
 import { useToast } from "@/web/components/ui/Toast";
 import { HeroSelect } from "@/web/components/hero/HeroSelect";
 import { HeroPortrait } from "@/web/components/hero/HeroPortrait";
@@ -39,7 +40,7 @@ function RankBadge({ value, size = 48 }: { value: number; size?: number }) {
   };
   const color = colors[value] || "#666";
   return (
-    <svg width={s} height={s} viewBox="0 0 48 48" className="shrink-0">
+    <svg aria-hidden="true" width={s} height={s} viewBox="0 0 48 48" className="shrink-0">
       <path d="M24 4 L38 14 L38 26 C38 34 31 40 24 44 C17 40 10 34 10 26 L10 14 Z" fill="none" stroke={color} strokeWidth={1.8} opacity={0.7} />
       <path d="M24 8 L34 15 L34 26 C34 32 28 37 24 40 C20 37 14 32 14 26 L14 15 Z" fill="none" stroke={color} strokeWidth={0.6} opacity={0.3} />
       {value >= 7 ? <path d="M16 22 L20 16 L24 20 L28 16 L32 22 L30 27 L18 27 Z" fill={color} opacity={0.8} />
@@ -49,19 +50,10 @@ function RankBadge({ value, size = 48 }: { value: number; size?: number }) {
   );
 }
 
-function LaneIcon({ role, size = 20 }: { role: string; size?: number }) {
-  const s = size;
-  const c: Record<string, string> = { top: "#D4A574", jungle: "#7EC87B", mid: "#C08ED8", adc: "#E8A040", support: "#6BB5D8" };
-  const color = c[role] || "#888";
-  if (role === "top") return <svg width={s} height={s} viewBox="0 0 24 24" className="shrink-0"><path d="M8 2 L16 2 L16 18 L8 18 Z" fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" /><line x1={12} y1={4} x2={12} y2={16} stroke={color} strokeWidth={1} opacity={0.5} /></svg>;
-  if (role === "jungle") return <svg width={s} height={s} viewBox="0 0 24 24" className="shrink-0"><path d="M12 2 L22 10 L19 16 L15 16 L17 22 L7 22 L9 16 L5 16 L2 10 Z" fill="none" stroke={color} strokeWidth={1.8} strokeLinejoin="round" /><circle cx={12} cy={10} r={3} fill="none" stroke={color} strokeWidth={1} opacity={0.5} /></svg>;
-  if (role === "mid") return <svg width={s} height={s} viewBox="0 0 24 24" className="shrink-0"><circle cx={12} cy={12} r={9} fill="none" stroke={color} strokeWidth={2} /><circle cx={12} cy={12} r={3} fill={color} opacity={0.6} /><path d="M8 8 L16 16 M16 8 L8 16" stroke={color} strokeWidth={1} opacity={0.4} /></svg>;
-  if (role === "adc") return <svg width={s} height={s} viewBox="0 0 24 24" className="shrink-0"><path d="M5 20 L12 3 L19 20" fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" /><line x1={8} y1={14} x2={16} y2={14} stroke={color} strokeWidth={1} opacity={0.5} /></svg>;
-  return <svg width={s} height={s} viewBox="0 0 24 24" className="shrink-0"><path d="M12 2 C5 7 3 14 4 19 C5 21 8 22 12 22 C16 22 19 21 20 19 C21 14 19 7 12 2 Z" fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" /><circle cx={12} cy={13} r={4} fill="none" stroke={color} strokeWidth={1} opacity={0.5} /></svg>;
+function LaneIcon({ role }: { role: string }) {
+  const lane = ROLES.find(value => value === role);
+  return <ArenaIcon name={lane ?? "crest"} width={18} height={18} />;
 }
-
-interface Pref { roleType: string; preferenceRank: number; roleRank: number; peakScore: number; peakRank: number; }
-interface HeroEntry { id: number; heroId: number; heroName: string; powerScore: number; }
 
 export function RolePreferenceEditor() {
   const {
@@ -70,10 +62,15 @@ export function RolePreferenceEditor() {
     moveUp, moveDown, setSharedRankAndSync, setPeakScore, setPeakRank, savePrefs, addHero, removeHero,
   } = useRolePreferences();
   const { success, error } = useToast();
+  const [adding, setAdding] = useState(false);
 
   // ── FLIP 动画：记录旧位置 → 偏移 → 滑到新位置 ──
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const flip = useCallback((cb: () => void) => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      cb();
+      return;
+    }
     // First: 记录旧位置
     const olds: { key: string; top: number }[] = [];
     rowRefs.current.forEach((el, key) => { olds.push({ key, top: el.getBoundingClientRect().top }); });
@@ -105,33 +102,34 @@ export function RolePreferenceEditor() {
   const peakRank = prefs[0]?.peakRank || 0;
   const canSetPeakScore = hasPeakTournamentAccess(peakRank);
 
+  async function addSelectedHero() {
+    if (adding || !selHero || !selHeroName || !selPower) return;
+    setAdding(true);
+    try {
+      await addHero(activeTab, () => success("英雄已添加"), error);
+    } finally {
+      setAdding(false);
+    }
+  }
+
   return (
     <section className="dossier-section dossier-preferences" id="player-roles" aria-label="分路与英雄">
-
-      {/* ── 段位信息 ── */}
       <h2>段位信息</h2>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="flex items-center gap-4 p-4 rounded-lg bg-input/50 border border-border/50">
-          <div key={sharedRank} style={{ animation: "rank-pop 0.35s ease-out" }}>
-            <RankBadge value={sharedRank} size={52} />
-          </div>
-          <div className="flex-1 min-w-0">
-            <label htmlFor="player-current-rank" className="account-label">当前段位</label>
-            <select id="player-current-rank" value={sharedRank} onChange={e => setSharedRankAndSync(parseInt(e.target.value))}
-              className="text-base font-bold px-3 py-2.5 rounded-md bg-input border border-border text-text focus:border-gold/30 transition-colors w-full">
+      <div className="dossier-ranks">
+        <div>
+          <label htmlFor="player-current-rank" className="account-label">当前段位</label>
+          <div className="dossier-rank">
+            <RankBadge value={sharedRank} size={34} />
+            <select id="player-current-rank" value={sharedRank} onChange={e => setSharedRankAndSync(Number(e.target.value))}>
               {RANK_TIERS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
             </select>
           </div>
         </div>
-        <div className="flex items-center gap-4 p-4 rounded-lg bg-input/50 border border-border/50">
-          <div key={prefs[0]?.peakRank || 0} style={{ animation: "rank-pop 0.35s ease-out" }}>
-            <RankBadge value={prefs[0]?.peakRank || 0} size={52} />
-          </div>
-          <div className="flex-1 min-w-0">
-            <label htmlFor="player-peak-rank" className="account-label">历史最高段位</label>
-            <select id="player-peak-rank" value={prefs[0]?.peakRank || 0}
-              onChange={e => { const v = parseInt(e.target.value); setPeakRank("all", v); }}
-              className="text-base font-bold px-3 py-2.5 rounded-md bg-input border border-border text-text focus:border-gold/30 transition-colors w-full">
+        <div>
+          <label htmlFor="player-peak-rank" className="account-label">历史最高段位</label>
+          <div className="dossier-rank">
+            <RankBadge value={peakRank} size={34} />
+            <select id="player-peak-rank" value={peakRank} onChange={e => setPeakRank("all", Number(e.target.value))}>
               {RANK_TIERS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
             </select>
           </div>
@@ -139,131 +137,90 @@ export function RolePreferenceEditor() {
       </div>
 
       <h2 className="dossier-subheading">分路配置与英雄战力</h2>
-
-      <div className="mb-5">
-        <div className="text-xs font-semibold text-text-muted tracking-wider uppercase mb-3">分路优先级排序</div>
-        <div className="flex flex-col gap-1.5">
-          {prefs.map((p, i) => (
-            <div key={p.roleType} className="flex items-stretch gap-2"
-              ref={el => { if (el) rowRefs.current.set(p.roleType, el); else rowRefs.current.delete(p.roleType); }}>
-              <span className="text-gold-light font-bold text-sm w-5 shrink-0 text-right flex items-center">{p.preferenceRank}</span>
-              <button
-                onClick={() => setActiveTab(p.roleType)}
-                aria-pressed={activeTab === p.roleType}
-                className={`flex items-center gap-2 px-3 py-2.5 rounded-md text-sm font-semibold shrink-0 transition-all flex-1 border
-                  ${activeTab === p.roleType
-                    ? "bg-card text-gold-light border-gold/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
-                    : "text-text-secondary border-transparent hover:bg-hover hover:border-border"}`}>
-                <LaneIcon role={p.roleType} size={18} />
-                <span>{ROLE_LABELS[p.roleType]}</span>
-                <span className={`text-xs ml-auto flex items-center gap-1.5 ${activeTab === p.roleType ? "opacity-70" : "opacity-40"}`}>
-                  <span>{heroesByRole[p.roleType]?.length || 0}/3</span>
-                  <span style={{ opacity: 0.6 }}>·</span>
-                  <span>{formatLanePowerRank(calculateLanePowerRank(heroesByRole[p.roleType] || []))}段</span>
-                </span>
-              </button>
-              <div className="role-order-actions flex flex-col gap-0.5 shrink-0">
-                <button className="flex-1 flex items-center justify-center rounded bg-card border border-border/50 text-text-muted hover:text-gold-light hover:border-gold/20 text-[10px] disabled:opacity-20 disabled:cursor-default transition-colors"
-                  aria-label={`上移${ROLE_LABELS[p.roleType]}`}
-                  onClick={() => flip(() => moveUp(i))} disabled={i === 0}>▲</button>
-                <button className="flex-1 flex items-center justify-center rounded bg-card border border-border/50 text-text-muted hover:text-gold-light hover:border-gold/20 text-[10px] disabled:opacity-20 disabled:cursor-default transition-colors"
-                  aria-label={`下移${ROLE_LABELS[p.roleType]}`}
-                  onClick={() => flip(() => moveDown(i))} disabled={i === 4}>▼</button>
+      <p className="dossier-caption">用箭头调整分路优先级，点击分路设置常用英雄和巅峰分数。</p>
+      <div className="dossier-lanes">
+        <div className="lane-order" role="group" aria-label="分路优先级排序">
+          {prefs.map((p, i) => {
+            const label = ROLE_LABELS[p.roleType];
+            const heroes = heroesByRole[p.roleType] ?? [];
+            const rank = formatLanePowerRank(calculateLanePowerRank(heroes));
+            return (
+              <div key={p.roleType} className="lane-order-row"
+                ref={el => { if (el) rowRefs.current.set(p.roleType, el); else rowRefs.current.delete(p.roleType); }}>
+                <button className="lane-pick" type="button" onClick={() => setActiveTab(p.roleType)}
+                  aria-label={`${label} 优先级 ${p.preferenceRank}，已选 ${heroes.length} 位英雄，${rank} 段`}
+                  aria-pressed={activeTab === p.roleType} aria-controls="lane-profile" disabled={adding}>
+                  <span className="lane-position">{p.preferenceRank}</span>
+                  <LaneIcon role={p.roleType} />
+                  <span>{label}</span>
+                  <span className="lane-count">{heroes.length}/3 <span>· {rank}段</span></span>
+                </button>
+                <button type="button" className="lane-up" aria-label={`上移${label}`}
+                  onClick={() => flip(() => moveUp(i))} disabled={i === 0}>
+                  <ArenaIcon name="chevron" width={17} height={17} />
+                </button>
+                <button type="button" className="lane-down" aria-label={`下移${label}`}
+                  onClick={() => flip(() => moveDown(i))} disabled={i === prefs.length - 1}>
+                  <ArenaIcon name="chevron" width={17} height={17} />
+                </button>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
-      </div>
 
-      {/* Active tab content */}
-      {activePref && (
-        <div className="animate-slide-up" style={{ animation: "slide-up 0.25s ease-out" }}>
-          <div className="flex items-center gap-2.5 mb-4 pb-3 border-b border-border-light">
-            <LaneIcon role={activePref.roleType} size={24} />
-            <span className="text-base font-bold text-text">{ROLE_LABELS[activePref.roleType]}</span>
-            <span className="badge badge-gold text-[11px] px-2 py-0.5">P{activePref.preferenceRank}</span>
-            <span className="ml-auto text-xs font-bold px-2 py-0.5 rounded" style={{
-              background: "var(--gold-alpha-08)", color: "var(--gold-light)", border: "1px solid var(--gold-alpha-20)",
-            }}>{formatLanePowerRank(calculateLanePowerRank(activeHeroes))}段</span>
-          </div>
-
-          {activeHeroes.length > 0 ? (
-            <div className="flex flex-col gap-2 mb-4">
-              {activeHeroes.map((h, idx) => (
-                <div key={h.id} className="card !p-3 !rounded-lg"
-                  style={{ animation: `role-item-in 0.25s ease-out ${idx * 0.05}s both` }}>
-                  <div className="flex items-center gap-3">
-                    <HeroPortrait heroId={h.heroId} name={h.heroName} />
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-semibold text-text truncate">{h.heroName}</div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="text-base font-bold text-gold-light tabular-nums">{h.powerScore.toLocaleString("zh-CN")}</span>
-                      <button onClick={() => removeHero(h.id, activeTab, () => success("已删除"))}
-                        aria-label={`删除${h.heroName}`}
-                        className="w-11 h-11 flex items-center justify-center rounded-full bg-transparent border-none text-text-muted hover:text-red hover:bg-red/5 cursor-pointer text-sm shrink-0 transition-colors">✕</button>
-                    </div>
-                  </div>
-                </div>
+        {activePref && (
+          <section className="lane-details" id="lane-profile" aria-labelledby="lane-label">
+            <header>
+              <h3 id="lane-label" aria-live="polite"><LaneIcon role={activeTab} />{ROLE_LABELS[activeTab]}</h3>
+              <span>优先级 {activePref.preferenceRank} · {formatLanePowerRank(calculateLanePowerRank(activeHeroes))}段</span>
+            </header>
+            {!!activeHeroes.length && <ul className="lane-roster">
+              {activeHeroes.map(h => (
+                <li key={h.id}>
+                  <HeroPortrait heroId={h.heroId} name={h.heroName} size={34} />
+                  <span>{h.heroName}</span>
+                  <strong>{h.powerScore.toLocaleString("zh-CN")}</strong>
+                  <button type="button" onClick={() => removeHero(h.id, activeTab, () => success("已删除"))}
+                    aria-label={`删除${h.heroName}`}>×</button>
+                </li>
               ))}
-            </div>
-          ) : (
-            <div className="mb-4 px-4 py-3 rounded-lg bg-input/30 border border-border text-center text-sm text-text-muted">
-              尚未添加英雄，在下方搜索并添加
-            </div>
-          )}
-
-          {isFull ? (
-            <div className="px-4 py-3 rounded-lg bg-input/30 border border-border text-center text-sm text-text-muted">
-              已满 3 个英雄，删除后可继续添加
-            </div>
-          ) : (
-            <div className="profile-add-grid">
-              <div className="flex-1 min-w-0">
+            </ul>}
+            {!isFull && (
+              <div className="lane-add">
                 <HeroSelect roleType={activeTab} value={selHero}
                   excludedHeroIds={activeHeroes.map(hero => hero.heroId)}
                   onChange={(hid, hn) => { setSelHero(hid); setSelHeroName(hn); }} />
+                <input type="number" aria-label="英雄战力" placeholder="英雄战力" value={selPower}
+                  min={1} max={999999} step={1} inputMode="numeric"
+                  onChange={e => setSelPower(e.target.value)} />
+                <button type="button" className="btn-primary" disabled={adding || !selHero || !selPower}
+                  onClick={() => void addSelectedHero()}>{adding ? "添加中…" : "添加"}</button>
               </div>
-              <input type="number" aria-label="英雄战力" placeholder="战力" value={selPower}
-                min={1} max={999999} step={1} inputMode="numeric"
-                onChange={e => setSelPower(e.target.value)}
-                className="w-full text-sm px-3 rounded-md bg-input border border-border text-text h-11" />
-              <button className="btn-primary !px-4 !text-sm shrink-0 h-11"
-                onClick={() => addHero(activeTab, () => success("英雄已添加"), (msg) => error(msg))}>添加</button>
+            )}
+            <p className="dossier-caption">{isFull ? "已满 3 个英雄，删除后可继续添加。" : "每路最多添加 3 位英雄，增删即时保存。"}</p>
+            <div className="lane-peak">
+              <label htmlFor="peak-score" className="account-label">巅峰分数</label>
+              <input id="peak-score" type="number" placeholder={canSetPeakScore ? `${PEAK_TOURNAMENT_MIN_SCORE} 起` : "达到最强王者后解锁"}
+                value={canSetPeakScore && activePref.peakScore ? Math.round(activePref.peakScore) : ""}
+                min={PEAK_TOURNAMENT_MIN_SCORE} step={1} inputMode="numeric" disabled={!canSetPeakScore}
+                aria-describedby="peak-score-hint"
+                onFocus={event => event.currentTarget.select()}
+                onChange={e => setPeakScore(activeTab, Math.round(parseInt(e.target.value) || 0))} />
+              <p id="peak-score-hint" className="dossier-caption" aria-live="polite">
+                {canSetPeakScore
+                  ? `已解锁巅峰赛，分数最低从 ${PEAK_TOURNAMENT_MIN_SCORE} 起。`
+                  : "历史最高段位尚未达到最强王者。"}
+              </p>
             </div>
-          )}
-        </div>
-      )}
-
-      {/* ── Footer: 巅峰分数 + 保存 ── */}
-      <div className="profile-footer mt-6 pt-5 border-t border-border-light">
-        <div className="flex-1">
-          <label className="text-xs font-semibold text-text-muted tracking-wider uppercase block mb-1.5">巅峰分数</label>
-          <input
-            type="number"
-            placeholder={canSetPeakScore ? `${PEAK_TOURNAMENT_MIN_SCORE} 起` : "达到最强王者后解锁"}
-            value={canSetPeakScore && activePref?.peakScore ? Math.round(activePref.peakScore) : ""}
-            min={PEAK_TOURNAMENT_MIN_SCORE}
-            step={1}
-            inputMode="numeric"
-            disabled={!canSetPeakScore}
-            aria-describedby="peak-score-hint"
-            onChange={e => setPeakScore(activeTab, Math.round(parseInt(e.target.value) || 0))}
-            className="w-full text-base font-bold px-4 py-2.5 rounded-md bg-input border border-border text-text disabled:cursor-not-allowed disabled:opacity-55" />
-          <p
-            id="peak-score-hint"
-            className={`mt-1.5 mb-0 text-[11px] leading-5 ${canSetPeakScore ? "text-text-muted" : "text-gold-dim"}`}
-            aria-live="polite"
-          >
-            {canSetPeakScore
-              ? `已解锁巅峰赛，分数最低从 ${PEAK_TOURNAMENT_MIN_SCORE} 起。`
-              : "🔒 历史最高段位尚未达到“最强王者”，当前实力暂未满足巅峰赛准入要求。"}
-          </p>
-        </div>
-        <button className="btn-primary shrink-0 text-base font-semibold py-3 px-10" onClick={() => savePrefs(() => success("已保存"), (msg) => error(msg))} disabled={saving}>
-          {saving ? "保存中..." : "保存配置"}
-        </button>
+          </section>
+        )}
       </div>
+
+      <footer className="dossier-actions">
+        <p className="dossier-caption">保存段位、分路顺序和各路巅峰分数</p>
+        <button type="button" className="btn-primary" onClick={() => savePrefs(() => success("已保存"), error)}
+          disabled={saving || !prefs.length}>{saving ? "保存中…" : "保存配置"}</button>
+      </footer>
     </section>
   );
 }

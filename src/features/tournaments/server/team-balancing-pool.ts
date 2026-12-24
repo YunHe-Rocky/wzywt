@@ -48,14 +48,26 @@ export class TeamBalancingPool {
   private readonly settings = readResourceSettings(process.env);
   private readonly workerConcurrency = this.settings.SPLIT_WORKER_CONCURRENCY || defaultConcurrency;
   private readonly unregister: () => void;
-  private readonly idleTimer: ReturnType<typeof setInterval>;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private replacementTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private nextJobId = 1;
 
   constructor() {
     this.unregister = resourceGovernor.onReclaim(() => this.reclaimIdle(), "split-workers");
-    this.idleTimer = setInterval(() => { void this.reclaimIdle(false); }, Math.min(5_000, this.settings.SPLIT_WORKER_IDLE_SECONDS * 1_000));
+  }
+
+  private scheduleIdleRelease(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    if (this.closed || this.queue.length) return;
+    const earliest = this.slots.reduce((at, slot) => slot.job ? at : Math.min(at, slot.idleSince), Infinity);
+    if (!Number.isFinite(earliest)) return;
+    const remaining = earliest + this.settings.SPLIT_WORKER_IDLE_SECONDS * 1_000 - Date.now();
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      void this.reclaimIdle(false);
+    }, Math.max(1, remaining));
     this.idleTimer.unref();
   }
 
@@ -112,6 +124,7 @@ export class TeamBalancingPool {
       job.slot = slot;
       slot.worker.postMessage({ id: job.id, players: job.players });
     }
+    this.scheduleIdleRelease();
   }
 
   private complete(slot: WorkerSlot, message: WorkerResponse): void {
@@ -186,13 +199,15 @@ export class TeamBalancingPool {
     // Never interrupt a job or shrink the pool while accepted work is queued.
     if (this.queue.length) return { workersRetired: 0, activeWorkers: this.slots.length };
     await Promise.all(idle.map(slot => this.retire(slot)));
+    this.scheduleIdleRelease();
     const retired = idle.filter(slot => !this.terminating.has(slot)).length;
     if (retired) runtimeLog("worker.idle_reclaimed", { worker: "team-balancing", workersRetired: retired, pressure });
     return { workersRetired: retired, activeWorkers: this.slots.filter(slot => slot.job).length };
   }
 
   async close(): Promise<void> {
-    this.closed = true; this.unregister(); clearInterval(this.idleTimer);
+    this.closed = true; this.unregister();
+    if (this.idleTimer) clearTimeout(this.idleTimer);
     if (this.replacementTimer) clearTimeout(this.replacementTimer);
     for (const job of [...this.queue, ...this.slots.flatMap(slot => slot.job ? [slot.job] : [])]) {
       if (job.settled) continue;

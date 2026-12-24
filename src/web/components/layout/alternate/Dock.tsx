@@ -50,16 +50,16 @@ export function Dock() {
               <ArenaIcon name={icon} />{label}
             </button>
             {open && <div id="dock-catalog-menu" className="edition-dock-menu">
-              <Link href={prefix + "/heroes"} onClick={() => setOpen(false)} aria-current={isActive("/heroes") ? "page" : undefined}>
+              <Link prefetch={false} href={prefix + "/heroes"} onClick={() => setOpen(false)} aria-current={isActive("/heroes") ? "page" : undefined}>
                 <ArenaIcon name="crest" />英雄<ArenaIcon name="chevron" />
               </Link>
-              <Link href={prefix + "/equipment"} onClick={() => setOpen(false)} aria-current={isActive("/equipment") ? "page" : undefined}>
+              <Link prefetch={false} href={prefix + "/equipment"} onClick={() => setOpen(false)} aria-current={isActive("/equipment") ? "page" : undefined}>
                 <ArenaIcon name="swords" />装备<ArenaIcon name="chevron" />
               </Link>
             </div>}
           </div>
         : <Link className="edition-tab" key={to} href={to === "/" ? prefix || "/" : prefix + to}
-            prefetch={to === "/me" || to === "/combat" ? false : undefined}
+            prefetch={false}
             aria-current={isActive(to) ? "page" : undefined} data-current={!open && isActive(to)} onClick={() => setOpen(false)}>
             <ArenaIcon name={icon} width={20} height={20} />{label}
           </Link>)}

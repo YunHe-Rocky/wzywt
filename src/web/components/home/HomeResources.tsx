@@ -37,25 +37,22 @@ interface BriefsProps {
 export function HomeTools({ prefix }: { prefix: string }) {
   return (
     <section className={styles.fieldGuide} aria-labelledby="toolbox-title">
-      <h2 id="toolbox-title" className={styles.title}>常用工具</h2>
+      <h2 id="toolbox-title" className={styles.title}><ArenaIcon name="book" />常用工具</h2>
       <nav className={styles.tools} aria-label="赛前与赛后工具">
-        <Link className={`${styles.atlas} ${styles.heroes}`} href={prefix + "/heroes"}>
-          <span className={styles.tileLabel}>英雄图鉴<ArenaIcon name="arrow" /></span>
+        <Link prefetch={false} className={`${styles.atlas} ${styles.heroes}`} href={prefix + "/heroes"}>
+          <span className={styles.tileLabel}>英雄图鉴</span>
         </Link>
-        <Link className={`${styles.atlas} ${styles.gear}`} href={prefix + "/equipment"}>
-          <span className={styles.shield} aria-hidden="true"><ArenaIcon name="shield" /></span>
-          <span className={styles.tileLabel}>装备图鉴<ArenaIcon name="arrow" /></span>
+        <Link prefetch={false} className={`${styles.atlas} ${styles.gear}`} href={prefix + "/equipment"}>
+          <span className={styles.tileLabel}>装备图鉴</span>
         </Link>
-        <Link className={styles.feed} href={prefix + "/combat"}>
-          <span className={styles.feedIcon}><ArenaIcon name="film" /></span>
-          <span>演武动态</span>
-          <ArenaIcon name="arrow" className={styles.toolArrow} />
+        <Link prefetch={false} className={`${styles.atlas} ${styles.feed}`} href={prefix + "/combat"}>
+          <span className={styles.tileLabel}>演武动态</span>
         </Link>
       </nav>
       <h3 className={styles.laneTitle}>分路速查</h3>
       <nav className={styles.lanes} aria-label="按分路查看英雄">
         {ROLES.map(role => (
-          <Link key={role} href={prefix + "/heroes?role=" + role}>
+          <Link prefetch={false} key={role} href={prefix + "/heroes?role=" + role}>
             <span className={styles.laneIcon}><ArenaIcon name={role} /></span>
             <span>{ROLE_LABELS[role]}</span>
           </Link>
@@ -92,7 +89,7 @@ export function HomeBriefs({
       <section className={styles.section} aria-labelledby="announcements-title">
         <header className={styles.sectionHead}>
           <h2 id="announcements-title" className={styles.title}><span className={styles.noticeIcon}><ArenaIcon name="ticket" /></span>演武公告</h2>
-          <Link className={styles.archive} href={prefix + "/changelog"}>
+          <Link prefetch={false} className={styles.archive} href={prefix + "/changelog"}>
             更新记录<ArenaIcon name="chevron" width="12" height="12" />
           </Link>
         </header>

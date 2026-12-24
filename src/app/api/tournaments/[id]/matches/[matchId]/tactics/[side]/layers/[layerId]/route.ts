@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isMatchSide } from "@/features/matches/model";
 import { deleteTacticLayer, updateTacticLayer } from "@/features/tactics/server/service";
 import { apiErrorResponse } from "@/lib/api-errors";
-import { parseRouteId, readJsonRequest } from "@/lib/request-validation";
+import { parseRouteId, readJsonObject } from "@/lib/request-validation";
 import { ServiceError } from "@/lib/service-error";
 
 type Context = { params: Promise<{ id: string; matchId: string; side: string; layerId: string }> };
@@ -19,7 +19,7 @@ async function parseContext(context: Context) {
 async function handlePATCH(request: NextRequest, context: Context) {
   try {
     const ids = await parseContext(context);
-    return NextResponse.json(await updateTacticLayer(ids.tournamentId, ids.matchId, ids.side, ids.layerId, await readJsonRequest(request)));
+    return NextResponse.json(await updateTacticLayer(ids.tournamentId, ids.matchId, ids.side, ids.layerId, await readJsonObject(request, ["name", "description", "startTime", "endTime", "expectedUpdatedAt"], 8192)));
   } catch (error) {
     return apiErrorResponse(error);
   }
@@ -28,8 +28,7 @@ async function handlePATCH(request: NextRequest, context: Context) {
 async function handleDELETE(request: NextRequest, context: Context) {
   try {
     const ids = await parseContext(context);
-    const body = await readJsonRequest(request);
-    const expectedUpdatedAt = typeof body === "object" && body !== null && "expectedUpdatedAt" in body ? body.expectedUpdatedAt : undefined;
+    const { expectedUpdatedAt } = await readJsonObject(request, ["expectedUpdatedAt"], 1024);
     return NextResponse.json(await deleteTacticLayer(ids.tournamentId, ids.matchId, ids.side, ids.layerId, expectedUpdatedAt));
   } catch (error) {
     return apiErrorResponse(error);

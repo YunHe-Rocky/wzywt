@@ -6,10 +6,13 @@ import { getMatchVisibility } from "@/features/matches/visibility";
 
 export type AuthenticatedUser = Awaited<ReturnType<typeof requireAuth>>;
 
-export async function requireTournamentMatchManager(tournamentId: number): Promise<AuthenticatedUser> {
-  const user = await requireAuth();
+export async function requireTournamentMatchManager(
+  tournamentId: number,
+  db: Pick<typeof prisma, "user" | "tournamentAdmin"> = prisma,
+): Promise<AuthenticatedUser> {
+  const user = await requireAuth(db);
   if (user.role === "admin") return user;
-  const assignment = await prisma.tournamentAdmin.findUnique({
+  const assignment = await db.tournamentAdmin.findUnique({
     where: { tournamentId_userId: { tournamentId, userId: user.userId } },
     select: { role: true },
   });

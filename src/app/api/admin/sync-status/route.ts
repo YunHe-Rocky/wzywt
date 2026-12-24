@@ -1,21 +1,13 @@
 import { withRequestCapacity } from "@/lib/request-capacity";
+import { respondJson } from "@/lib/api-errors";
+import { getHeroSyncProgress } from "@/features/heroes/server/sync-jobs";
+import { requireSuperAdmin } from "@/lib/permissions";
+
 export const dynamic = "force-dynamic";
 
-import { NextResponse } from "next/server";
-import { authorizeSuperAdmin } from "@/lib/permissions";
-import { prisma } from "@/lib/db";
-import { parseHeroSyncProgress } from "@/features/heroes/server/sync-jobs";
-
-async function handleGET() {
-  const authorization = await authorizeSuperAdmin();
-  const userId = authorization.ok ? authorization.user.userId : 0;
-  if (!userId) return NextResponse.json({ error: "无权限" }, { status: 403 });
-
-  const row = await prisma.kvCache.findUnique({ where: { key: "sync:heroes:progress" } });
-  if (!row) {
-    return NextResponse.json({ progress: null });
-  }
-  return NextResponse.json({ progress: parseHeroSyncProgress(row.value) });
-}
-
-export const GET = withRequestCapacity(handleGET);
+export const GET = withRequestCapacity(function handleGET(request: Request) {
+  return respondJson(request, "heroes.sync.status", async () => {
+    await requireSuperAdmin();
+    return { progress: await getHeroSyncProgress() };
+  });
+});

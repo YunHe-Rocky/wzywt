@@ -4,15 +4,16 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeSuperAdmin } from "@/lib/permissions";
 import { queueHeroSync } from "@/features/heroes/server/sync-jobs";
-import { apiErrorResponse } from "@/lib/api-errors";
+import { singleQuery } from "@/lib/request-validation";
+import { apiErrorResponse, respondJson } from "@/lib/api-errors";
 import { listHeroes } from "@/features/heroes/server/list";
 
 async function handleGET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const roleTypeFilter = searchParams.get("role_type");
-  const heroTypeFilter = searchParams.get("hero_type");
-
-  return NextResponse.json(await listHeroes({ roleType: roleTypeFilter, heroType: heroTypeFilter }));
+  return respondJson(req, "heroes.list", async () => listHeroes({
+    roleType: singleQuery(searchParams, "role_type"),
+    heroType: singleQuery(searchParams, "hero_type"),
+  }));
 }
 
 async function handlePOST(req: NextRequest) {

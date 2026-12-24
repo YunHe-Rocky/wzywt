@@ -3,8 +3,19 @@ import { test } from "node:test";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { trustedRequestHandler } from "../../scripts/runtime/web-application.mjs";
+import { releaseWebResources, trustedRequestHandler } from "../../scripts/runtime/web-application.mjs";
 import { socketRequestIp, trustedProxyList, assertProxyConfiguration, verifiedRequestIp } from "../../src/lib/request-ip.ts";
+
+test("shutdown stops admission and releases persistent Redis and Prisma clients", async () => {
+  const order = [];
+  await releaseWebResources({
+    resourceGovernor: { stop: () => order.push("governor") },
+    redis: { disconnect: () => order.push("redis") },
+    prisma: { $disconnect: async () => { await Promise.resolve(); order.push("prisma"); } },
+  });
+  assert.deepEqual(order, ["governor", "redis", "prisma"]);
+  await releaseWebResources({});
+});
 
 test("socket peer overrides forged forwarding headers and internal identity proof", async () => {
   const secret = randomBytes(32).toString("hex");

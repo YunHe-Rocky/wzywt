@@ -24,7 +24,8 @@
 ## 部署与运行能力
 
 - Docker Compose 分离 Web、Cron、MySQL、Redis 与可选 OCR；也可连接已有 MySQL/OCR，原生 PM2 路线继续保留。
-- 自适应资源调度根据内存、CPU 和请求压力收缩内部任务，普通 API 与实时订阅分别限额，并回收空闲缓存和 Worker。
+- 自适应资源调度根据内存、CPU 和请求压力收缩内部任务，普通 API 与实时订阅分别限额，并回收空闲缓存和 Worker。可以选接云枢的项目只读预算，断连后继续按本机限制运行。
+- 原生数据迁入 Docker 支持预览、空库导入、视频和头像逐文件校验及启动前核对数据库引用。已有数据时先看[容器部署手册第 5.1 节](docs/运维/容器部署.md#51-从原生部署迁入-docker保留视频头像和比赛历史)。
 - 结构化日志包含请求、任务、进程和发布标识；健康检查区分存活与就绪，配合进程监督和有期限的优雅退出。
 - 更新按构建、停写、备份、迁移、启动及电脑/手机入口检查执行；支持本地卷和经检查的 rclone/OSS 业务文件存储。
 
@@ -35,6 +36,8 @@
 Next.js 15、TypeScript、Tailwind CSS、Prisma/MySQL、Redis、iron-session、PM2、node-cron。
 
 ## 容器部署
+
+**Rocky Linux 使用 Podman** 时，先看[Podman 首次迁移与升级](docs/运维/容器部署.md#podman-首次迁移与升级)。有旧库时先执行 `prepare`，导入数据库和媒体后再执行 `up`。以下快速启动命令仅用于全新 Docker 环境。
 
 用户配置只有 `.env` 和 `compose.yaml`。Docker Compose 主动读取 `.env`；内部 Node.js 模块处理连接派生、路径约定和启动校验，不需要用户编辑 JavaScript。实施手册见 [容器部署](docs/运维/容器部署.md)。
 

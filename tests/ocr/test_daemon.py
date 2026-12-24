@@ -5,12 +5,13 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from daemon import ARGS, NAME, Controller, healthy, owned_process, prepare_owner
+from daemon import ARGS, NAME, Controller, healthy, owned_process, prepare_node_path, prepare_owner
 from token_store import ensure_token
 
 
@@ -124,6 +125,28 @@ class OwnershipTests(unittest.TestCase):
             ensure.assert_not_called()
 
 
+class NodePathTests(unittest.TestCase):
+    def test_keeps_node_from_current_path(self):
+        with patch.dict(os.environ, {"PATH": "/existing/bin"}), \
+                patch("daemon.shutil.which", return_value="/existing/bin/node") as which:
+            self.assertEqual(prepare_node_path(), "/existing/bin/node")
+            self.assertEqual(os.environ["PATH"], "/existing/bin")
+            which.assert_called_once_with("node")
+
+    def test_adds_managed_node_bin_to_pm2_path_when_node_is_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = root / "node-v24.0.0-linux-x64" / "bin"
+            bin_dir.mkdir(parents=True)
+            node = str(bin_dir / "node")
+            with patch.dict(os.environ, {"PATH": "/existing/bin"}), \
+                    patch("daemon.NODE_INSTALL_ROOTS", (root,)), \
+                    patch("daemon.shutil.which", side_effect=[None, None, node]) as which:
+                self.assertEqual(prepare_node_path(), node)
+                self.assertEqual(which.call_args.kwargs["path"], str(bin_dir))
+                self.assertEqual(os.environ["PATH"].split(os.pathsep), [str(bin_dir), "/existing/bin"])
+
+
 class FakeController(Controller):
     def __init__(self, cwd, existing=False):
         super().__init__("pm2", cwd, "/runtime/python", "/private/token")
@@ -150,6 +173,28 @@ class FakeController(Controller):
 
 
 class ControllerTests(unittest.TestCase):
+    def test_jlist_failure_reports_stderr_without_process_environment(self):
+        controller = Controller("pm2", "/repo/services/ocr", "/runtime/python", "/private/token")
+        result = subprocess.CompletedProcess(["pm2", "jlist"], 1,
+                                             stdout='[{"DATABASE_URL":"private-database-url"}]',
+                                             stderr="Error: EACCES /opt/project/.pm2/rpc.sock shell-ocr-token")
+        with patch("daemon.subprocess.run", return_value=result), \
+                patch.dict(os.environ, {"MATCH_OCR_TOKEN": "shell-ocr-token"}):
+            with self.assertRaisesRegex(RuntimeError, r"PM2 jlist failed \(exit 1\)") as failure:
+                controller.process()
+        message = str(failure.exception)
+        self.assertIn("EACCES /opt/project/.pm2/rpc.sock [redacted]", message)
+        self.assertNotIn("private-database-url", message)
+        self.assertNotIn("shell-ocr-token", message)
+
+    def test_jlist_failure_without_stderr_points_to_daemon_log(self):
+        controller = Controller("pm2", "/repo/services/ocr", "/runtime/python", "/private/token")
+        result = subprocess.CompletedProcess(["pm2", "jlist"], 1, stdout="private-process-list", stderr="")
+        with patch("daemon.subprocess.run", return_value=result):
+            with self.assertRaisesRegex(RuntimeError, "inspect pm2.log under PM2_HOME") as failure:
+                controller.process()
+        self.assertNotIn("private-process-list", str(failure.exception))
+
     def test_start_and_repeat_manage_only_ocr_then_save(self):
         controller = FakeController("/repo/services/ocr")
         with patch("daemon.socket.socket") as socket:

@@ -2,6 +2,7 @@ import { withRequestCapacity } from "@/lib/request-capacity";
 export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
+import { apiErrorResponse } from "@/lib/api-errors";
 import { authorizeSuperAdmin } from "@/lib/permissions";
 import { AnnouncementValidationError } from "@/features/announcements/model";
 import {
@@ -30,7 +31,7 @@ async function handlePOST(req: NextRequest) {
   const userId = authorization.ok ? authorization.user.userId : 0;
   if (!userId) return NextResponse.json({ error: "无权限" }, { status: 403 });
 
-  const body = await tryReadJsonRequest(req);
+  const body = await tryReadJsonRequest(req, ["title", "version", "content"], 256 * 1024);
   if (!body.ok) return body.response;
   try {
     const created = await createAnnouncement(body.value);
@@ -39,7 +40,7 @@ async function handlePOST(req: NextRequest) {
     if (error instanceof AnnouncementValidationError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
-    throw error;
+    return apiErrorResponse(error);
   }
 }
 

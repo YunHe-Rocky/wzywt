@@ -4,8 +4,8 @@ import { useCallback, useMemo, useState } from "react";
 import type { HeroListItem } from "@/core/game";
 import { usePageResources } from "@/features/resource-scheduler/client";
 
-export function useHeroes(roleType?: string, heroType?: string) {
-  const { immediate, leaseId, loading, error, loadResource, retry } = usePageResources("heroes");
+export function useHeroes(roleType?: string, heroType?: string, enabled = true) {
+  const { immediate, leaseId, loading, error, loadResource, retry } = usePageResources(enabled ? "heroes" : null);
   const [failedLease, setFailedLease] = useState<string | null>(null);
   const resourceData = immediate["heroes.list"]?.data as HeroListItem[] | undefined;
   const heroes = useMemo(() => (resourceData ?? []).filter((hero) =>

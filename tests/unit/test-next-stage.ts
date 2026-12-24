@@ -160,6 +160,8 @@ async function main() {
   assert.deepEqual(parseByteRange("bytes=-10", 100), { kind: "partial", range: { start: 90, end: 99 } });
   assert.deepEqual(parseByteRange("bytes=100-", 100), { kind: "invalid" });
   assert.equal(parseTacticGeometry({ version: 1, arrow: true, points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] })?.points.length, 2);
+  assert.equal(parseTacticGeometry({ version: 1, arrow: true, owner: 1, points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }), null);
+  assert.equal(parseTacticGeometry({ version: 1, arrow: true, points: [{ x: 0, y: 0, team: 1 }, { x: 1, y: 1 }] }), null);
   assert.equal(parseTacticGeometry({ version: 1, arrow: true, points: [{ x: -0.1, y: 0 }, { x: 1, y: 1 }] }), null);
   assert.deepEqual(Array.from({ length: 5 }, (_, index) => tacticColorForSlot(index + 1)), ["crimson", "azure", "amber", "jade", "violet"]);
   const tacticCss = await readFile(new URL("../../src/app/globals.css", import.meta.url), "utf8");

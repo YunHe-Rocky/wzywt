@@ -9,9 +9,11 @@ import { TOURNAMENT_CAPACITY } from "@/features/tournaments/model";
 import { ArenaIcon } from "@/web/components/arena/ArenaIcon";
 import { HomeBriefs, HomeTools, type HomeAnnouncement, type HomeNews } from "./HomeResources";
 import { HomeRoomBoard, type PublicHomeRoom } from "./HomeRoomBoard";
+import { roomState, useRoomAvailability } from "../tournament/RoomAvailability";
 import { JoinBattle } from "./JoinBattle";
 import styles from "./HomePage.module.css";
 
+const emptyRooms: PublicHomeRoom[] = [];
 const views = [
   { id: "rooms", label: "房间", icon: "users" },
   { id: "tools", label: "工具", icon: "book" },
@@ -23,10 +25,15 @@ export function HomePage() {
   const prefix = /^\/m(?:\/|$)/.test(pathname) ? "/m" : "";
   const { immediate, loading, error, leaseId, loadResource, retry } = usePageResources("home");
   const announcements = (immediate["home.announcements"]?.data as HomeAnnouncement[] | undefined) ?? [];
-  const rooms = (immediate["home.public-tournaments"]?.data as PublicHomeRoom[] | undefined) ?? [];
+  const listings = (immediate["home.public-tournaments"]?.data as PublicHomeRoom[] | undefined) ?? emptyRooms;
+  const { now, partySize, chooseParty } = useRoomAvailability(listings);
+  const rooms = partySize ? listings.filter(room =>
+    roomState(room, now) === "open" && TOURNAMENT_CAPACITY - room._count.players >= partySize) : listings;
   const [view, setView] = useState<(typeof views)[number]["id"]>("rooms");
   const [entryMode, setEntryMode] = useState<"code" | "browse">("code");
   const [joining, setJoining] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [featuredId, setFeaturedId] = useState<number | null>(null);
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const codePanel = useRef<HTMLDivElement>(null);
@@ -37,6 +44,29 @@ export function HomePage() {
   const [newsError, setNewsError] = useState<string | null>(null);
   const [newsLoaded, setNewsLoaded] = useState(false);
   const [newsAttempt, setNewsAttempt] = useState(0);
+  const [newsVisible, setNewsVisible] = useState(false);
+  const briefs = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!briefs.current || !("IntersectionObserver" in window)) {
+      setNewsVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setNewsVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "180px" });
+    observer.observe(briefs.current);
+    return () => observer.disconnect();
+  }, []);
+
+  function changeParty(size: number) {
+    setExpandedId(null);
+    setFeaturedId(null);
+    chooseParty(size);
+  }
 
   useEffect(() => {
     const revealInvite = () => {
@@ -45,6 +75,18 @@ export function HomePage() {
     window.addEventListener("hashchange", revealInvite);
     return () => window.removeEventListener("hashchange", revealInvite);
   }, []);
+
+  async function refreshRooms() {
+    setRefreshing(true);
+    try {
+      await loadResource<PublicHomeRoom[]>("home.public-tournaments", true);
+      setRefreshFailed(false);
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   function inspectFeatured() {
     if (!featured) return;
@@ -63,7 +105,7 @@ export function HomePage() {
   }
 
   useEffect(() => {
-    if (!leaseId) return;
+    if (!leaseId || !newsVisible) return;
     const controller = new AbortController();
     setNewsError(null);
     setNewsLoaded(false);
@@ -72,24 +114,23 @@ export function HomePage() {
       .catch(cause => { if (!controller.signal.aborted) setNewsError(cause instanceof Error ? cause.message : "官方资讯暂时无法加载"); })
       .finally(() => { if (!controller.signal.aborted) setNewsLoaded(true); });
     return () => controller.abort();
-  }, [leaseId, loadResource, newsAttempt]);
+  }, [leaseId, loadResource, newsAttempt, newsVisible]);
 
   return (
     <div className={`page-shell page-shell--wide arena-home ${styles.home}`}>
-      <div className={styles.mast}>
+      <div className={styles.stage}>
         <header className={styles.cover}>
           <div className={styles.art} aria-hidden="true">
-            <Image src="/art/matchday-swordsman.webp" alt="" fill priority
-              sizes="(max-width: 1200px) 100vw, 1184px" />
+            <Image src="/art/jade-valley.webp" alt="" fill priority unoptimized />
           </div>
           <p className={styles.format}>王者荣耀<span aria-hidden="true" />5v5 好友赛</p>
-          <h1 id="arena-title">内战组局</h1>
+          <h1 id="arena-title">内战组局<span aria-hidden="true">演武</span></h1>
           <div className={styles.actions}>
-            <Link href={prefix + "/tournaments#create-room"} className={styles.create}>
+            <Link prefetch={false} href={prefix + "/tournaments#create-room"} className={styles.create}>
               <ArenaIcon name="plus" />创建房间
             </Link>
-            <Link href={prefix + "/tournaments#lobby-tournaments"} className={styles.mine}>
-              我的房间<ArenaIcon name="arrow" />
+            <Link prefetch={false} href={prefix + "/tournaments#lobby-tournaments"} className={styles.mine}>
+              <ArenaIcon name="users" />我的房间
             </Link>
           </div>
         </header>
@@ -103,7 +144,6 @@ export function HomePage() {
               onClick={() => setEntryMode("browse")}><ArenaIcon name="search" />找公开局</button>
           </div>
           <div id="home-code-panel" className={styles.codePanel} ref={codePanel} hidden={entryMode !== "code"}>
-            <p className={styles.inviteHelp}>可粘贴房间号或组队邀请</p>
             <JoinBattle onBusyChange={setJoining} />
           </div>
           <div id="home-browse-panel" className={styles.browsePanel} hidden={entryMode !== "browse"}>
@@ -135,7 +175,7 @@ export function HomePage() {
                     换一间 <span>{featuredIndex + 1}/{rooms.length}</span>
                   </button>}
                 </div>
-              </> : <div className={styles.browseMessage}>暂无公开房间<Link href={prefix + "/tournaments"}>前往赛事大厅</Link></div>}
+              </> : <div className={styles.browseMessage}>{partySize ? "没有符合人数的房间" : "暂无公开房间"}<Link prefetch={false} href={prefix + "/tournaments"}>前往赛事大厅</Link></div>}
           </div>
         </section>
       </div>
@@ -150,11 +190,13 @@ export function HomePage() {
       </div>
       <div className={styles.floor} data-view={view}>
         <div className={styles.rooms} id="home-rooms">
-          <HomeRoomBoard rooms={rooms} loading={loading} error={Boolean(error)} onRetry={retry} prefix={prefix}
+          <HomeRoomBoard rooms={rooms} now={now} partySize={partySize} onParty={changeParty}
+            loading={loading} error={Boolean(error)} onRetry={retry} prefix={prefix}
+            refreshing={refreshing} refreshFailed={refreshFailed} onRefresh={refreshRooms}
             expandedId={expandedId} onExpand={setExpandedId} />
         </div>
         <div id="home-tools" className={styles.tools}><HomeTools prefix={prefix} /></div>
-        <div id="home-briefs" className={styles.briefs}>
+        <div id="home-briefs" ref={briefs} className={styles.briefs}>
           <HomeBriefs prefix={prefix} announcements={announcements} loading={loading} error={Boolean(error)}
             onRetry={retry} news={news} newsLoaded={newsLoaded} newsError={newsError}
             onRetryNews={() => setNewsAttempt(v => v + 1)} />

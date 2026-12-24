@@ -33,8 +33,13 @@ function streamingRequest(chunks: Uint8Array[], contentType: string): Request {
 async function testRequestLimits(): Promise<void> {
   const valid = streamingRequest([new TextEncoder().encode('{"ok":true}')], "application/json");
   assert.deepEqual(await readJsonRequest(valid, 32), { ok: true });
-  for (const payload of ["null", "[]", "true", "1", '"text"']) {
-    const result = await tryReadJsonRequest(streamingRequest([new TextEncoder().encode(payload)], "application/json"));
+  for (const type of ["text/plain", "application/x-www-form-urlencoded", "application/json-invalid"]) {
+    const result = await tryReadJsonRequest(streamingRequest([new TextEncoder().encode("{}")], type), []);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.response.status, 415);
+  }
+  for (const payload of ["null", "[]", "true", "1", '"text"', '{"ok":true,"extra":false}', '{"__proto__":{}}']) {
+    const result = await tryReadJsonRequest(streamingRequest([new TextEncoder().encode(payload)], "application/json"), ["ok"]);
     assert.equal(result.ok, false, `object API must reject ${payload} before a handler destructures it`);
     if (!result.ok) {
       assert.equal(result.response.status, 400);
@@ -58,8 +63,8 @@ async function testRequestLimits(): Promise<void> {
     () => readJsonRequest(declaredTooLarge, 10),
     (error: unknown) => error instanceof ServiceError && error.code === "PAYLOAD_TOO_LARGE",
   );
-  const safeResult = await tryReadJsonRequest<Record<string, unknown>>(
-    streamingRequest([new Uint8Array(16)], "application/json"),
+  const safeResult = await tryReadJsonRequest(
+    streamingRequest([new Uint8Array(16)], "application/json"), [],
     10,
   );
   assert.equal(safeResult.ok, false);
@@ -195,12 +200,13 @@ async function testOcrTransportGuards(): Promise<void> {
       [413, "private-path", "OCR_IMAGE_TOO_LARGE", false],
       [422, "private-input", "OCR_INPUT_INVALID", false],
       [429, "private-service", "OCR_BUSY", true],
-      [503, "private-service", "OCR_UNAVAILABLE", true],
+      [503, "private-service", "OCR_PROVIDER_FAILED", true],
     ] as const) {
       globalThis.fetch = async () => Response.json({ detail }, { status });
       await assert.rejects(() => recognizeMatchScreenshots(sixFiles), (error: unknown) => {
         assert.ok(error instanceof RecognitionProviderError);
         assert.equal(error.failureCode, code);
+        assert.deepEqual(error.diagnostic, { httpStatus: status });
         assert.equal(isRetryableRecognitionFailure(error.failureCode), retryable);
         assert.ok(recognitionFailureMessage(code));
         assert.doesNotMatch(error.message, /private-/);
@@ -226,10 +232,18 @@ async function testOcrTransportGuards(): Promise<void> {
       (error: unknown) => error instanceof ServiceError && error.status === 503,
     );
 
-    globalThis.fetch = async () => { throw new TypeError("connection refused"); };
+    globalThis.fetch = async () => {
+      throw new TypeError("private-failure", { cause: Object.assign(new Error("private-endpoint"), { code: "ECONNREFUSED" }) });
+    };
     await assert.rejects(
       () => recognizeMatchScreenshots(files),
-      (error: unknown) => error instanceof ServiceError && error.status === 503,
+      (error: unknown) => {
+        assert.ok(error instanceof RecognitionProviderError);
+        assert.equal(error.failureCode, "OCR_UNAVAILABLE");
+        assert.deepEqual(error.diagnostic, { networkCode: "ECONNREFUSED" });
+        assert.doesNotMatch(error.message, /private-/);
+        return true;
+      },
     );
   } finally {
     globalThis.fetch = originalFetch;

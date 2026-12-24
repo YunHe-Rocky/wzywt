@@ -56,7 +56,7 @@ jobs:
       - run: npx prisma generate
       - run: npx prisma validate
       - run: npx prisma migrate deploy
-      - run: rg --files scripts tests -g '*.sh' -0 | xargs -0 -n1 bash -n
+      - run: git ls-files -z -- 'scripts/*.sh' 'tests/*.sh' | xargs -0 -r -n1 bash -n
       - run: node --check scripts/quality/check-shell-line-endings.mjs && node --check scripts/deployment/deploy-env.mjs && node --check scripts/deployment/inspect-deploy-host.mjs && node --check scripts/deployment/inspect-runtime-services.mjs && node --check tests/deployment/run-deploy-tests.mjs && node --check scripts/deployment/verify-deploy-state.mjs && node --check scripts/maintenance/media-manifest.mjs
       - name: Shared local and CI checks
         run: npm run check
@@ -66,6 +66,11 @@ jobs:
       - name: Real development startup and anonymous HTTP routes
         run: npm run test:e2e:startup -- development
       - run: npm run build
+      - name: Check bounded admission, stream release and supervised recovery on the built server
+        run: npm run test:governor:http
+      - name: Audit production dependencies against the locked tree
+        if: matrix.node == 24
+        run: npm run audit:prod
       - name: Verify the built Web release serves HTTP through the PM2 fork entry
         if: matrix.node == 24
         run: npm exec --yes --package=pm2@7.0.4 -- bash tests/deployment/test-pm2-web.sh
@@ -118,8 +123,8 @@ jobs:
         run: npm exec --yes --package=pm2@7.0.4 -- bash tests/deployment/test-deploy.sh --real-pm2
 
   containers:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 35
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
     env:
       DEPLOY_ENVIRONMENT: local
     steps:
@@ -137,16 +142,88 @@ jobs:
           sed -i -e "s|^APP_RELEASE_ID=.*|APP_RELEASE_ID=ci-$GITHUB_SHA|" \
                  -e "s|^BIND_ADDRESS=.*|BIND_ADDRESS=$lan_ip|" \
                  -e 's|^PORT=.*|PORT=18001|' \
+                 -e 's|^COMPOSE_BACKUP_REUSE=.*|COMPOSE_BACKUP_REUSE=hardlink|' \
                  -e "s|^PUBLIC_ORIGIN=.*|PUBLIC_ORIGIN=$lan_origin|" .env
           echo "CI_LAN_ORIGIN=$lan_origin" >> "$GITHUB_ENV"
       - name: Validate Compose including optional OCR and OSS storage
         run: node tests/deployment/test-compose-model.mjs
       - name: Start the stack directly with native Compose and the shared environment file
         run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Verify runtime footprint and import existing files into persistent volumes
+        run: |
+          docker image inspect "wzywt:ci-$GITHUB_SHA" --format 'Image size in bytes {{.Size}}'
+          docker compose exec -T web sh -ec '
+            test ! -d node_modules/eslint
+            test ! -d node_modules/playwright
+            test ! -d .next/cache/webpack
+            test ! -d src/web
+            test -z "$(find node_modules/@next -name "swc-*" -print -quit)"
+            test -z "$(find node_modules/next/dist -name "*.map" -print -quit)"
+            test ! -d node_modules/@prisma/engines/node_modules/.cache
+          '
+          docker compose exec -T web node -e "require('sharp'); require('@prisma/client'); require('parse5'); require.resolve('tsx')"
+          src=$(mktemp -d)
+          echo "CI_LEGACY_MEDIA=$src" >> "$GITHUB_ENV"
+          mkdir -p "$src/media/post-videos/2026/12" "$src/avatars"
+          path=post-videos/2026/12/ab-cd.mp4
+          cp tools/promotional-video/yanwu-arena-promo-1080p.mp4 "$src/media/$path"
+          # This is the isolated, freshly created CI database. The two records
+          # must be reported missing before copying, then both verified.
+          cp public/art/jade-guide.webp "$src/avatars/999_1.webp"
+          expected=$(sha256sum "$src/media/$path" | cut -d' ' -f1)
+          size=$(stat -c %s "$src/media/$path")
+          umask 077
+          docker compose exec -T cron node --input-type=module - "$path" "$expected" "$size" > "$src/fixture.json" <<'NODE'
+          import bcrypt from 'bcryptjs';
+          import { randomBytes } from 'node:crypto';
+          import { runtimeEnvironment } from './docker/runtime-env.mjs';
+          import { PrismaClient } from '@prisma/client';
+          if (!process.env.APP_RELEASE_ID?.startsWith('ci-') || process.env.MYSQL_HOST !== 'mysql') throw Error('Expected the isolated CI stack');
+          Object.assign(process.env, runtimeEnvironment(process.env));
+          const db = new PrismaClient();
+          try {
+            const [, , videoStorageKey, sha256, size] = process.argv;
+            const password = randomBytes(24).toString('hex');
+            const owner = await db.user.create({ data: {
+              id: 999, username: 'ci_media_owner', passwordHash: await bcrypt.hash(password, 10), avatar: '999_1.webp',
+              combatPosts: { create: { title: 'Import test', content: 'CI', videoStorageKey, originalFilename: 'ab-cd.mp4', mimeType: 'video/mp4', sha256, size: Number(size) } },
+            }, select: { username: true, combatPosts: { select: { id: true } } } });
+            process.stdout.write(JSON.stringify({ username: owner.username, password, id: owner.combatPosts[0].id }));
+          } finally { await db.$disconnect(); }
+          NODE
+          if node scripts/compose.mjs verify-media > "$src/verify.log" 2>&1; then
+            echo 'Verification incorrectly accepted missing files'
+            exit 1
+          fi
+          grep -F '2 missing or inconsistent object(s)' "$src/verify.log"
+          node scripts/compose.mjs import-local --from "$src/media" --avatars "$src/avatars"
+          docker compose exec -T web test ! -f "/app/data/media/$path"
+          node scripts/compose.mjs import-local --from "$src/media" --avatars "$src/avatars" --apply
+          actual=$(docker compose exec -T web sha256sum "/app/data/media/$path" | cut -d' ' -f1)
+          test "$actual" = "$expected"
+          docker compose exec -T web test -s /app/data/media/avatars/999_1.webp
+          node scripts/compose.mjs import-local --from "$src/media" --avatars "$src/avatars" --apply
+          node scripts/compose.mjs verify-media | tee "$src/verified.log"
+          grep -F '[media-manifest] verified 2 objects' "$src/verified.log"
       - name: Back up and verify the same stack through the optional Node manager
-        run: node scripts/compose.mjs backup
+        run: |
+          node scripts/compose.mjs backup
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readdirSync, statSync, readFileSync } from 'node:fs';
+          const root = 'data/docker-backups/';
+          const [prev, next] = readdirSync(root).sort().slice(-2).map(dir => root + dir + '/');
+          const manifest = JSON.parse(readFileSync(next + 'manifest.json'));
+          assert.equal(manifest.complete, true);
+          assert.equal(manifest.archives['media.tar.gz'].method, 'hardlink');
+          assert.equal(statSync(prev + 'media.tar.gz').ino, statSync(next + 'media.tar.gz').ino);
+          assert.notEqual(statSync(prev + 'database.sql').ino, statSync(next + 'database.sql').ino);
+          NODE
       - name: Check the resumed release, desktop and mobile redirects, and LAN HTTP session cookie
         run: |
+          # up runs the same public entry probes. Leave one default token
+          # bucket refill (30 tokens at 30/s) between independent suites.
+          sleep 1
           node scripts/deployment/public-entry-smoke.mjs "$CI_LAN_ORIGIN" "ci-$GITHUB_SHA"
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
@@ -167,16 +244,99 @@ jobs:
           test -n "$cron_id"
           docker exec "$cron_id" node -e "require('node:fs').writeFileSync('/app/public/heroes/images/2147483646.jpg',Buffer.from([255,216,255,217]))"
           node --input-type=module -e "import assert from 'node:assert/strict';for(const ua of ['Mozilla/5.0 Windows','Mozilla/5.0 iPhone Mobile']){const r=await fetch(process.env.CI_LAN_ORIGIN+'/heroes/images/2147483646.jpg',{redirect:'manual',headers:{'User-Agent':ua}});assert.equal(r.status,200);assert.equal((await r.arrayBuffer()).byteLength,4)}"
+      - name: Restore the frozen database and files into a fresh Docker project before serving traffic
+        run: |
+          set -euo pipefail
+          umask 077
+          src="$CI_LEGACY_MEDIA"
+          docker compose stop web cron
+          docker compose --profile tools run --rm --no-deps -T mysql-client \
+            'exec mysqldump --protocol=TCP --single-transaction --quick --skip-lock-tables --no-tablespaces --set-gtid-purged=OFF --skip-add-drop-table --comments --dump-date -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" "$MYSQL_DATABASE"' > "$src/native.sql"
+          sed -e 's/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=wzywt-restore/' \
+              -e 's|^COMPOSE_BACKUP_DIR=.*|COMPOSE_BACKUP_DIR=data/docker-backups/restore|' .env > .env.restore.local
+          target=(docker compose --env-file .env.restore.local)
+          test "$("${target[@]}" config --format json | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).name")" = wzywt-restore
+          "${target[@]}" up -d --wait --wait-timeout 180 mysql redis
+          "${target[@]}" run --rm --no-deps storage-init
+          load=(node scripts/compose.mjs import-local --env-file .env.restore.local --database "$src/native.sql" --from "$src/media" --avatars "$src/avatars")
+          "${load[@]}"
+          "${load[@]}" --apply
+          if "${load[@]}" --apply > "$src/duplicate.log" 2>&1; then
+            echo "Refusing a repeat SQL import is mandatory"
+            exit 1
+          fi
+          grep -F 'SQL target is not empty' "$src/duplicate.log"
+          node scripts/compose.mjs up --env-file .env.restore.local --verify-media | tee "$src/migration.log"
+          grep -F '[media-manifest] verified 2 objects' "$src/migration.log"
+          "${target[@]}" exec -T web test -s /app/data/media/avatars/999_1.webp
+          expected=$(sha256sum "$src/media/post-videos/2026/12/ab-cd.mp4" | cut -d' ' -f1)
+          actual=$("${target[@]}" exec -T web sha256sum /app/data/media/post-videos/2026/12/ab-cd.mp4 | cut -d' ' -f1)
+          test "$actual" = "$expected"
+          node scripts/deployment/public-entry-smoke.mjs "$CI_LAN_ORIGIN" "ci-$GITHUB_SHA"
+      - name: Check login, avatar access and video seeking against restored records
+        run: node tests/deployment/verify-restored-media.mjs
+      - name: Migrate legacy SQL and media into Podman, back up and upgrade
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y podman catatonit
+          command -v runc
+          sudo podman --version
+          provider=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')
+          test -x "$provider"
+          engine=(sudo env PODMAN_COMPOSE_PROVIDER="$provider" "$(command -v node)" scripts/compose.mjs)
+          manage() { "${engine[@]}" "$@" --env-file .env.podman.local; }
+          node scripts/compose.mjs down --env-file .env.restore.local
+          node scripts/compose.mjs down
+          umask 077
+          sed -e 's/^CONTAINER_ENGINE=.*/CONTAINER_ENGINE=podman/' \
+              -e 's/^PODMAN_OCI_RUNTIME=.*/PODMAN_OCI_RUNTIME=runc/' \
+              -e 's/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=podman-ci/' \
+              -e 's|^COMPOSE_BACKUP_DIR=.*|COMPOSE_BACKUP_DIR=data/docker-backups/podman-ci|' .env > .env.podman.local
+          src="$CI_LEGACY_MEDIA"
+          manage check
+          manage prepare
+          load=(import-local --database "$src/native.sql" --from "$src/media" --avatars "$src/avatars")
+          manage "${load[@]}" --dry-run
+          manage "${load[@]}" --apply
+          if manage "${load[@]}" --apply > "$src/repeat.log" 2>&1; then exit 1; fi
+          grep -F 'SQL target is not empty' "$src/repeat.log"
+          manage up --verify-media
+          node tests/deployment/verify-restored-media.mjs
+          before=$(sudo podman inspect podman-ci-mysql --format '{{.Id}}')
+          manage backup
+          latest=$(sudo find data/docker-backups/podman-ci -name manifest.json -printf '%h\n' | sort | tail -1)
+          sudo "$(command -v node)" scripts/compose.mjs verify-backup --from "$latest"
+          sudo tar -tzf "$latest/media.tar.gz" | grep -F 'post-videos/2026/12/ab-cd.mp4'
+          sudo tar -tzf "$latest/hero-assets.tar.gz" > "$src/hero-list"
+          sudo grep -q 'Dump completed on' "$latest/database.sql"
+          sed -i 's/^APP_RELEASE_ID=.*/APP_RELEASE_ID=ci-upgraded/' .env.podman.local
+          manage update
+          test "$before" = "$(sudo podman inspect podman-ci-mysql --format '{{.Id}}')"
+          # update has just verified all entry points. Keep the independent
+          # release assertion and separate its traffic from the Range checks.
+          sleep 1
+          node scripts/deployment/public-entry-smoke.mjs "$CI_LAN_ORIGIN" ci-upgraded
+          node tests/deployment/verify-restored-media.mjs
+          manage down
+          sudo podman volume exists podman-ci_media
+          sudo podman volume exists podman-ci_mysql-data
       - name: Container diagnostics
         if: failure()
         run: |
           node scripts/compose.mjs status
+          if [ -f .env.podman.local ]; then
+            sudo podman ps -a --format '{{.Names}} {{.Status}}'
+          fi
           for container_id in $(docker ps --all --filter label=com.docker.compose.project=wzywt --format '{{.ID}}'); do
             docker logs --tail 100 "$container_id"
           done
       - name: Stop isolated stack
         if: always()
         run: |
+          if [ -f .env.restore.local ]; then
+            node scripts/compose.mjs down --env-file .env.restore.local
+          fi
           if [ -f .env ]; then
             node scripts/compose.mjs down
           fi

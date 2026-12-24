@@ -16,8 +16,22 @@ import urllib.request
 from token_store import ensure_token
 
 NAME = "wzywt-ocr"
+NODE_INSTALL_ROOTS = (Path("/opt/runtime/NodeJS"), Path("/opt/middleware/NodeJS"))
 ARGS = ["-m", "uvicorn", "app:create_app", "--factory", "--host", "127.0.0.1", "--port", "8010",
         "--workers", "1", "--limit-concurrency", "4", "--timeout-keep-alive", "5", "--no-access-log"]
+
+
+def prepare_node_path():
+    node = shutil.which("node")
+    if node:
+        return node
+    for root in NODE_INSTALL_ROOTS:
+        for bin_dir in (root / "bin", *sorted(root.glob("node-v*-linux-x64/bin"))):
+            node = shutil.which("node", path=str(bin_dir))
+            if node:
+                os.environ["PATH"] = os.pathsep.join((str(bin_dir), os.environ.get("PATH", os.defpath)))
+                return node
+    return None
 
 
 def owned_process(processes, cwd, python):
@@ -49,9 +63,20 @@ class Controller:
         self.pm2, self.cwd, self.python, self.token = pm2, str(cwd), python, str(token)
 
     def command(self, *args):
-        result = subprocess.run([self.pm2, *args], capture_output=True, text=True, timeout=45)
+        result = subprocess.run([self.pm2, *args], capture_output=True, text=True, errors="replace", timeout=45)
         if result.returncode:
-            raise RuntimeError(f"PM2 {args[0]} failed; inspect the current user's PM2 installation/logs")
+            message = f"PM2 {args[0]} failed (exit {result.returncode})"
+            if args[0] == "jlist" and result.stderr.strip():
+                # jlist's stdout can contain the full environment of every PM2 process.
+                details = result.stderr.strip()
+                for key in ("MATCH_OCR_TOKEN", "OCR_TOKEN"):
+                    value = os.environ.get(key)
+                    if value:
+                        details = details.replace(value, "[redacted]")
+                message += f"\n{details[:1600]}"
+            else:
+                message += "; inspect pm2.log under PM2_HOME"
+            raise RuntimeError(message)
         return result.stdout
 
     def process(self):
@@ -169,6 +194,8 @@ def main():
         os.execv(sys.executable, [sys.executable, *ARGS])
 
     pm2 = shutil.which("pm2")
+    node = prepare_node_path()
+    pm2 = pm2 or shutil.which("pm2")
     if not pm2:
         raise ValueError("pm2 is not available in this user's PATH")
     pm2_home = Path(os.environ.get("OCR_PM2_HOME") or os.environ.get("PM2_HOME") or str(Path(account.pw_dir) / ".pm2"))
@@ -178,6 +205,7 @@ def main():
         raise ValueError("PM2_HOME belongs to a different user; refusing to manage that PM2 daemon")
     os.environ["PM2_HOME"] = str(pm2_home)
     print(f"[ocr] PM2_HOME={pm2_home}", flush=True)
+    print(f"[ocr] PM2={pm2} Node={node or 'unavailable in PATH'}", flush=True)
     controller = Controller(pm2, source / "services/ocr", sys.executable, token)
     if args.mode == "start":
         # Single host/user lifecycle operation; a simultaneous invocation must not

@@ -1,6 +1,6 @@
 "use client";
 
-import { apiRequest, jsonRequest, type ApiResult } from "@/features/shared/client/api";
+import { apiRequest, type ApiResult } from "@/features/shared/client/api";
 import type { LeaseResult, LeaseSnapshot, ResourcePayload } from "@/features/resource-scheduler/model";
 
 interface SchedulerError {
@@ -17,8 +17,13 @@ export function acquirePageLease(page: string, signal?: AbortSignal): Promise<Ap
   });
 }
 
-export function renewPageLease(leaseId: string): Promise<ApiResult<{ lease?: LeaseSnapshot } & SchedulerError>> {
-  return jsonRequest("/api/resources/leases", "PATCH", { leaseId });
+export function renewPageLease(leaseId: string, signal?: AbortSignal): Promise<ApiResult<{ lease?: LeaseSnapshot } & SchedulerError>> {
+  return apiRequest("/api/resources/leases", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ leaseId }),
+    signal,
+  });
 }
 
 export function releasePageLease(leaseId: string): Promise<ApiResult<{ ok?: boolean } & SchedulerError>> {

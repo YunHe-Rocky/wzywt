@@ -1,0 +1,30 @@
+# Only the reader token, SDK prefix and a dedicated socket directory are shared.
+# Binding the directory allows reconnecting when the daemon replaces its socket.
+x-yunaxis-env: &yunaxis-env
+  WZYWT_YUNAXIS_SOCKET: /run/wzywt-axis/yunaxis.sock
+  WZYWT_YUNAXIS_TOKEN_FILE: /run/secrets/yunaxis-reader
+  WZYWT_YUNAXIS_SDK_DIR: /opt/yunaxis-sdk
+  WZYWT_YUNAXIS_PROJECT: "${WZYWT_YUNAXIS_PROJECT:?set the YunAxis project}"
+x-yunaxis-volumes: &yunaxis-volumes
+  - type: bind
+    source: "${WZYWT_YUNAXIS_RUN_DIR:?set the dedicated socket directory}"
+    target: /run/wzywt-axis
+    read_only: true
+    bind: { create_host_path: false }
+  - type: bind
+    source: "${WZYWT_YUNAXIS_TOKEN_FILE:?set the project reader token file}"
+    target: /run/secrets/yunaxis-reader
+    read_only: true
+    bind: { create_host_path: false }
+  - type: bind
+    source: "${WZYWT_YUNAXIS_SDK_DIR:?set the SDK prefix}"
+    target: /opt/yunaxis-sdk
+    read_only: true
+    bind: { create_host_path: false }
+services:
+  web:
+    environment: *yunaxis-env
+    volumes: *yunaxis-volumes
+  cron:
+    environment: *yunaxis-env
+    volumes: *yunaxis-volumes

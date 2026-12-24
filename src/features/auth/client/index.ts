@@ -1,2 +1,2 @@
-export { useAuth } from "./useAuth";
+export { SessionProvider, useAuth, useLogout } from "./useAuth";
 

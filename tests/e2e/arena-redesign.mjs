@@ -25,7 +25,7 @@ const heroDetail = {
   baseJson: { hp: 3200, mp: 450, atk: 170, ap: 0, def: 90, mdef: 50, atkSpeed: 0, moveSpeed: 380, hpPerLv: 210, mpPerLv: 45, atkPerLv: 13, apPerLv: 0, defPerLv: 18, mdefPerLv: 8, atkSpeedPerLv: 2 },
   skills: [{ name: "侠客行", cd: "0", cost: "0", desc: "连续攻击后解除青莲剑歌限制。", skillIndex: 0 }],
 };
-const equipmentData = ["泣血之刃", "无尽战刃", "破军", "博学者之怒"].map((name,i) => ({ id: 1100+i, name, tags: [i === 3 ? "法术" : "物理"], meta: { tier: 3, price: 2100+i*100, imageUrl: "/art/arena.webp" }, stats: [{ stat: "physicalAttack", value: 100 }], effects: [{ name: "破势", desc: "对低生命值目标造成额外伤害。", unique: true }] }));
+const equipmentData = ["泣血之刃", "无尽战刃", "破军", "博学者之怒"].map((name,i) => ({ id: 1100+i, name, tags: [i === 3 ? "法术" : "物理"], meta: { tier: 3, price: 2100+i*100, imageUrl: "/art/arena.webp" }, stats: [{ stat: i === 3 ? "ap" : "atk", value: 100 }], effects: [{ name: "破势", desc: "对低生命值目标造成额外伤害。", unique: true }] }));
 const payload = data => ({ data, version: "arena-fixture" });
 async function fixtures(context, state = {}) {
   await context.route("**/api/**", async route => {
@@ -47,6 +47,11 @@ async function fixtures(context, state = {}) {
       return route.fulfill({ json: { lease: { id: `test-${page}`, userId: null }, immediate } });
     }
     if (url.pathname === "/api/resources/data") {
+      if (url.searchParams.get("resource") === "home.public-tournaments") {
+        assert.equal(url.searchParams.get("refresh"), "true");
+        if (state.failRefresh) return route.fulfill({ status: 503, json: { error: "房间加载失败" } });
+        return route.fulfill({ json: payload(state.empty ? [] : rooms) });
+      }
       if (state.failNews) { state.failNews = false; return route.fulfill({ status: 503, json: { error: "测试：资讯暂时无法加载" } }); }
       return route.fulfill({ json: payload([{ title: "英雄调整与峡谷对局情报", date: "09-06", url: "https://pvp.qq.com/" }, { title: "新版本内容一览", date: "09-05", url: "https://pvp.qq.com/" }]) });
     }
@@ -94,6 +99,24 @@ try {
  await page.goto(base); await page.getByRole("heading", {name:rooms[0].name}).waitFor();
  assert.equal(await page.getByRole("navigation",{name:"底部导航"}).isVisible(),false);
  assert.equal(await page.getByRole("navigation",{name:"主导航"}).isVisible(),true);
+ const homeInput = page.getByRole("textbox", { name: "房间号", exact: true });
+ const refresh = page.getByRole("button", { name: "刷新公开房间" });
+ await homeInput.fill("0123AB");
+ state.failRefresh = true;
+ await refresh.click();
+ await page.getByRole("status").filter({ hasText: "仍显示上次的房间列表" }).waitFor();
+ assert.equal(await page.locator(".arena-room").count(), rooms.length);
+ state.failRefresh = false;
+ state.empty = true;
+ await refresh.click();
+ await page.getByRole("heading", { name: "暂无公开房间" }).waitFor();
+ state.empty = false;
+ await refresh.click();
+ await page.getByRole("heading", { name: rooms[0].name }).waitFor();
+ assert.equal(await homeInput.inputValue(), "0123AB", "Room refresh preserves the invitation");
+ await page.getByRole("button", { name: "清空房间号" }).click();
+ assert.equal(await homeInput.inputValue(), "");
+ assert.ok(await homeInput.evaluate(el => el === document.activeElement));
  await page.getByRole("button",{name:"复制房间号 628319"}).click();
  assert.equal(await page.evaluate(()=>window.__copied),"628319");
  await page.getByRole("button",{name:/演武堂全新启程/}).click();
@@ -234,7 +257,14 @@ try {
      await page.getByRole("button", {name:"关闭日期时间选择器"}).click();
    }
    if (route==="/heroes") { await page.getByLabel("搜索英雄名称").fill("李白"); assert.equal(await page.getByRole("link",{name:/查看.*详情/}).count(),1); }
-   if (route==="/equipment") { await page.getByLabel("搜索装备名称").fill("破军"); assert.equal(await page.getByText("破军",{exact:true}).count(),1); }
+   if (route==="/equipment") {
+     const search = page.getByLabel("搜索装备名称");
+     await search.fill("法术攻击");
+     await page.getByText("博学者之怒",{exact:true}).waitFor();
+     assert.equal(await page.getByText("破军",{exact:true}).count(),0);
+     await search.fill("破军");
+     assert.equal(await page.getByText("破军",{exact:true}).count(),1);
+   }
    if (route==="/login") { await page.getByLabel("召唤师名称",{exact:true}).fill("测试召唤师"); await page.getByLabel("密码",{exact:true}).fill("sample-password"); await page.getByRole("button",{name:"显示密码"}).click(); assert.equal(await page.getByLabel("密码",{exact:true}).getAttribute("type"),"text"); }
  }
  state.user = null;

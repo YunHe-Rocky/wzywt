@@ -29,15 +29,19 @@ export function createHeroImageCandidates({
   skinIndex,
   remoteImageUrl,
   remoteSkinUrls = [],
+  preferPortrait = false,
 }: {
   heroId: number;
   skinIndex: number;
   remoteImageUrl?: string | null;
   remoteSkinUrls?: readonly string[];
+  preferPortrait?: boolean;
 }): string[] {
   const localSkin = `/heroes/skins/${heroId}/${skinIndex}.jpg`;
   const localHero = `/heroes/images/${heroId}.jpg`;
   return Array.from(new Set([
+    // Tiny player and picker icons can reuse the local square portrait.
+    ...(preferPortrait && skinIndex === 1 ? [localHero] : []),
     localSkin,
     ...(skinIndex === 1 ? [localHero] : []),
     ...remoteSkinUrls,

@@ -103,7 +103,18 @@ try {
       assert.equal(await page.locator(`a[href$="/tactics/${ownSide === "red" ? "blue" : "red"}"]`).count(), 0);
       status = "SUBMITTED";
       await page.getByRole("button", { name: "比赛档案", exact: true }).click();
-      await page.getByRole("link", { name: "打开档案", exact: true }).click();
+      // Managers can already open a draft. Wait for the submitted list to
+      // replace it and keep the target clear of the mobile bottom navigation.
+      const archive = page.getByRole("region", { name: /永久比赛档案/ });
+      await archive.getByText("已正式提交", { exact: true }).waitFor();
+      const openArchive = archive.getByRole("link", { name: "打开档案", exact: true });
+      const destination = prefix + "/tournaments/101/matches/201";
+      assert.equal(await openArchive.getAttribute("href"), destination);
+      await openArchive.evaluate(async el => {
+        await document.fonts.ready;
+        el.scrollIntoView({ block: "center", behavior: "instant" });
+      });
+      await Promise.all([page.waitForURL(url => url.pathname === destination), openArchive.click()]);
       await page.getByRole("heading", { name: "比赛档案", exact: true }).waitFor();
       await page.getByText("BETA 测试", { exact: true }).waitFor();
       if (!manager) {

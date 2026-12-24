@@ -90,6 +90,17 @@ try {
   const version = run(["version", "--short"]);
   assert.ifError(version.error); assert.equal(version.status, 0, version.stderr);
   console.log(`Compose model verification: ${version.stdout.trim()}`);
+  const axis = run(["--project-directory", root, "--env-file", emptyComposeEnvFile, "-f", "compose.yaml", "-f", "docker/compose.yunaxis.yaml", ...configArgs], {
+    env: createComposeEnvironment({ WZYWT_YUNAXIS_PROJECT: "wzywt", WZYWT_YUNAXIS_SDK_DIR: "/opt/sdk",
+      WZYWT_YUNAXIS_RUN_DIR: "/run/wzywt-axis", WZYWT_YUNAXIS_TOKEN_FILE: "/etc/axis/reader.token" })
+  });
+  assert.equal(axis.status, 0, axis.stderr);
+  const services = parseComposeModel(axis.stdout).services;
+  for (const name of ["web", "cron"]) {
+    assert.equal(services[name].environment.WZYWT_YUNAXIS_PROJECT, "wzywt");
+    assert.equal(services[name].volumes.filter(v => v.type === "bind" && v.read_only).length, 3);
+  }
+  assert.ok(!services.migrate.environment.WZYWT_YUNAXIS_TOKEN_FILE);
   for (const mysql of ["container", "external"]) for (const ocr of ["off", "container", "external"]) for (const mode of ["volume", "rclone"]) {
     const settings = { ...base, MYSQL_MODE: mysql, OCR_MODE: ocr, MYSQL_HOST: mysql === "external" ? "host-machine" : "mysql",
       MYSQL_PORT: mysql === "external" ? "3308" : "3306",
