@@ -170,8 +170,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   return (
     <div className="auth-scene account-edition">
       <header className="account-masthead">
-        <Link href={prefix || "/"} className="account-wordmark"><span className="edition-seal" aria-hidden="true" />王者演武堂</Link>
-        <Link href={prefix || "/"} className="account-back"><ArenaIcon name="home" width="16" height="16" />返回首页</Link>
+        {/* A sign-in can replace the session and redirect immediately. Avoid
+            speculative requests under the outgoing session on WebKit. */}
+        <Link prefetch={false} href={prefix || "/"} className="account-wordmark"><span className="edition-seal" aria-hidden="true" />王者演武堂</Link>
+        <Link prefetch={false} href={prefix || "/"} className="account-back"><ArenaIcon name="home" width="16" height="16" />返回首页</Link>
       </header>
       <div className="account-spread" data-mode={mode}>
         {checking ? (
@@ -180,7 +182,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           <section className="auth-card account-form-sheet" aria-labelledby="account-title">
             <div className="account-heading">
               <h1 id="account-title">{title}</h1>
-              <Link href={switchHref}>{switchText}</Link>
+              <Link prefetch={false} href={switchHref}>{switchText}</Link>
             </div>
             {returningToRoom && (
               <p className="account-invite"><ArenaIcon name="ticket" width={18} height={18} />{title}后继续查看房间</p>

@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 const { CI_LAN_ORIGIN: origin, CI_LEGACY_MEDIA: root } = process.env;
 if (process.env.GITHUB_ACTIONS !== "true" || !root || !origin || !/^http:\/\/\d+\.\d+\.\d+\.\d+:18001$/.test(origin)) {
-  throw new Error("Requires the disposable Docker CI project");
+  throw new Error("Requires the disposable container CI project");
 }
+// Run after the desktop, mobile and WeChat probes have left the default
+// 30 RPS / 30 burst admission window. Every response is still checked once.
+await delay(1000);
 const fixture = join(root, "fixture.json");
 assert.equal(statSync(fixture).mode & 0o077, 0);
 const { username, password, id } = JSON.parse(readFileSync(fixture, "utf8"));

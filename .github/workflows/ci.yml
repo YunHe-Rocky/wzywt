@@ -221,6 +221,9 @@ jobs:
           NODE
       - name: Check the resumed release, desktop and mobile redirects, and LAN HTTP session cookie
         run: |
+          # up runs the same public entry probes. Leave one default token
+          # bucket refill (30 tokens at 30/s) between independent suites.
+          sleep 1
           node scripts/deployment/public-entry-smoke.mjs "$CI_LAN_ORIGIN" "ci-$GITHUB_SHA"
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
@@ -310,6 +313,9 @@ jobs:
           sed -i 's/^APP_RELEASE_ID=.*/APP_RELEASE_ID=ci-upgraded/' .env.podman.local
           manage update
           test "$before" = "$(sudo podman inspect podman-ci-mysql --format '{{.Id}}')"
+          # update has just verified all entry points. Keep the independent
+          # release assertion and separate its traffic from the Range checks.
+          sleep 1
           node scripts/deployment/public-entry-smoke.mjs "$CI_LAN_ORIGIN" ci-upgraded
           node tests/deployment/verify-restored-media.mjs
           manage down
